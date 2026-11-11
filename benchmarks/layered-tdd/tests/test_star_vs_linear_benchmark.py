@@ -91,7 +91,7 @@ class PlaybookDecisionTests(unittest.TestCase):
         with self.assertRaises(runner.UnexpectedGateError):
             runner.decide("slice_selection_gate", [], state())
 
-    def test_confirm_gate_follows_intent_targets(self) -> None:
+    def test_confirm_gate_writes_the_intent_before_accepting_a_target(self) -> None:
         options = [
             (1, "Accept: fast-change"),
             (2, "Alternative: layer-todo — fix the todo"),
@@ -99,13 +99,30 @@ class PlaybookDecisionTests(unittest.TestCase):
             (4, "✎ Write your own"),
         ]
         targeted = state("star", intent=CONTRACT_INTENT, intent_targets=("layer-todo",))
+        first = runner.decide("confirm_gate", options, targeted)
+        self.assertEqual((first.option, first.field, first.value), (4, "answer", CONTRACT_INTENT))
         self.assertEqual(runner.decide("confirm_gate", options, targeted).option, 2)
         accept = [(1, "Accept: acceptance-design"), (2, "Stop the run"), (3, "✎ Write your own")]
-        targeted = state("star", intent=CONTRACT_INTENT, intent_targets=("acceptance-design",))
+        targeted = state("star", intent=CONTRACT_INTENT, intent_targets=("acceptance-design",), intent_given=True)
         self.assertEqual(runner.decide("confirm_gate", accept, targeted).option, 1)
-        none_match = [(1, "Accept: implement"), (2, "Stop the run"), (3, "✎ Write your own")]
-        answer = runner.decide("confirm_gate", none_match, targeted)
-        self.assertEqual((answer.option, answer.field, answer.value), (3, "answer", CONTRACT_INTENT))
+
+    def test_ask_human_retry_is_never_chosen_in_intent_mode(self) -> None:
+        # Regression: the first full run looped on "Retry: requirements".
+        options = [
+            (1, "Review in the spoke gate: requirements_revision_gate"),
+            (2, "Retry: requirements"),
+            (3, "Stop the run"),
+            (4, "✎ Write your own"),
+        ]
+        for given in (False, True):
+            current = state("star", intent=CONTRACT_INTENT, intent_targets=("requirements",), intent_given=given)
+            answer = runner.decide("confirm_gate", options, current)
+            self.assertEqual((answer.option, answer.field), (4, "answer"))
+
+    def test_escalation_cap_stops_the_run(self) -> None:
+        options = [(1, "Continue (+5 escalations)"), (2, "Stop the run")]
+        current = state("star", intent=CONTRACT_INTENT, intent_targets=("requirements",))
+        self.assertEqual(runner.decide("confirm_gate", options, current).option, 2)
 
     def test_confirm_gate_without_intent_accepts_the_proposal(self) -> None:
         options = [(1, "Accept: acceptance-design"), (2, "Retry: acceptance-build"), (3, "Stop the run")]

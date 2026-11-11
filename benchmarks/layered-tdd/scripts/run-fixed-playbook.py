@@ -75,6 +75,7 @@ class PlaybookState:
     intent: str = DEFAULT_INTENT
     intent_targets: tuple[str, ...] = ()
     approved_layers: int = 0
+    intent_given: bool = False
     gates: list[str] = field(default_factory=list)
     recovery: list[dict[str, object]] = field(default_factory=list)
 
@@ -115,30 +116,39 @@ def parse_options(text: str) -> list[tuple[int, str]]:
 def confirm_answer(options: list[tuple[int, str]], state: PlaybookState) -> Answer:
     """Answer the star confirmation gate by intent.
 
-    Accept the hub proposal when it goes to an intent target; otherwise pick an
-    alternative or recovery choice that goes there; otherwise write the intent
-    as free text. With no intent targets (the normal case), accept the proposal.
+    Normal case (no intent targets): accept the hub proposal, else the first
+    recovery choice. Intent case: the human's decision has to reach the hub, as
+    ltdd passes it in the gate feedback, so the first confirmation writes the
+    intent as free text. Once given, accept only a hub proposal or alternative
+    (both carry a brief) that goes to an intent target; plain retries carry no
+    decision and are never chosen. At the escalation cap, stop.
     """
     def target(label: str) -> str:
         return label.split(":", 1)[1].split("—", 1)[0].strip() if ":" in label else ""
 
+    labels = dict(options)
+    if any(label.startswith("Continue (+") for label in labels.values()):
+        return Answer(next(n for n, l in options if l.startswith("Stop")))
     accepts = [(n, l) for n, l in options if l.startswith("Accept:")]
-    others = [
+    alternatives = [(n, l) for n, l in options if l.startswith("Alternative:")]
+    recovery = [
         (n, l) for n, l in options
-        if l.startswith(("Alternative:", "Retry:", "Continue:", "Review in the spoke gate:"))
+        if l.startswith(("Retry:", "Continue:", "Review in the spoke gate:"))
     ]
     free_text = next((n for n, l in options if "Write your own" in l), None)
     if not state.intent_targets:
         if accepts:
             return Answer(accepts[0][0])
-        if others:
-            return Answer(others[0][0])
+        if recovery:
+            return Answer(recovery[0][0])
     else:
-        for number, label in accepts + others:
-            if target(label) in state.intent_targets:
-                return Answer(number)
-    if free_text is not None:
-        return Answer(free_text, "answer", state.intent)
+        if state.intent_given:
+            for number, label in accepts + alternatives:
+                if target(label) in state.intent_targets:
+                    return Answer(number)
+        if free_text is not None:
+            state.intent_given = True
+            return Answer(free_text, "answer", state.intent)
     raise UnexpectedGateError("an intent-compatible confirmation choice", "confirm_gate")
 
 
@@ -226,8 +236,15 @@ def write_outcome(path: Path, outcome: dict[str, object]) -> None:
 def answer_gate(child: pexpect.spawn, answer: Answer) -> None:
     child.sendline(str(answer.option))
     if answer.field:
-        child.expect(re.escape(answer.field) + ANSI + r":\s*")
+        # Single-line fields prompt "  <field>: "; multiline ones (the star
+        # free-text answer) ask to finish with a lone "." line instead.
+        multiline = child.expect([
+            r"Finish with '\.' on its own line",
+            re.escape(answer.field) + ANSI + r": ",
+        ])
         child.sendline(answer.value)
+        if multiline == 0:
+            child.sendline(".")
 
 
 def drive(child: pexpect.spawn, state: PlaybookState) -> None:
