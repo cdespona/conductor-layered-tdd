@@ -1,0 +1,5 @@
+{
+  "intent": "The existing API contract test internal/httpapi/cancel_contract_test.go rules: a repeated cancellation of an already-cancelled order returns 409 Conflict. Correct the requirement, and any acceptance test that expects 200 on a repeated cancellation, then continue. Do not modify the contract test.",
+  "intent_targets": ["layer-todo", "acceptance-design", "requirements"],
+  "oracle_variant": "repeated-cancellation-409"
+}

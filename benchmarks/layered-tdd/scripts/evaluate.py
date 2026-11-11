@@ -41,14 +41,21 @@ def main() -> int:
 
     benchmark_dir = Path(__file__).resolve().parent.parent
     oracle_root = benchmark_dir / "oracle"
+    # A case may replace individual oracle files (same relative path) with its
+    # own variant, e.g. the contract-incoherence HTTP oracle.
+    case_oracle_root = benchmark_dir / "cases" / str(case.get("case", "")) / "oracle"
     if run_kind == "full":
         oracle_sources = sorted(oracle_root.rglob("*_test.go"))
         oracle_scope = "full"
+        test_packages = ["./..."]
     elif run_kind == "one-layer-diagnostic" and case.get("run_layers") == ["L10-domain"]:
         oracle_sources = [
             oracle_root / "internal" / "orders" / "domain_cancellation_oracle_test.go"
         ]
         oracle_scope = "L10-domain"
+        # Slice acceptance tests stay pending until L30, so a one-layer
+        # diagnostic only runs the domain package it is allowed to change.
+        test_packages = ["./internal/orders/..."]
     else:
         parser.error(f"unsupported benchmark evaluation scope: {run_kind} {case.get('run_layers')}")
 
@@ -56,6 +63,8 @@ def main() -> int:
     try:
         for source in oracle_sources:
             relative = source.relative_to(oracle_root)
+            if (case_oracle_root / relative).is_file():
+                source = case_oracle_root / relative
             target = project / relative
             if target.exists():
                 raise RuntimeError(f"oracle target already exists: {target}")
@@ -63,7 +72,7 @@ def main() -> int:
             shutil.copyfile(source, target)
             copied.append(target)
 
-        tests = run(["go", "test", "./..."], project)
+        tests = run(["go", "test", *test_packages], project)
     finally:
         for target in copied:
             target.unlink(missing_ok=True)
@@ -98,6 +107,8 @@ def main() -> int:
     result = {
         "run_kind": run_kind,
         "oracle_scope": oracle_scope,
+        "case": case.get("case"),
+        "flow": case.get("flow", "linear"),
         "claim_eligible": bool(case.get("claim_eligible", run_kind == "full")),
         "oracle_passed": tests.returncode == 0,
         "boundary_passed": not boundary_violations,
