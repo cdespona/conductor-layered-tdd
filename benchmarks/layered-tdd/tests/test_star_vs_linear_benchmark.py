@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -137,7 +138,7 @@ class PlaybookDecisionTests(unittest.TestCase):
 
     def test_gate_header_tolerates_ansi_styling(self) -> None:
         line = "┌─ Agent: \x1b[1mgraphify_update_gate\x1b[0m\x1b[2m [iter 1]\x1b[0m"
-        match = runner.GATE_HEADER.search(line)
+        match = re.search(runner.GATE_HEADER, runner.strip_ansi(line))
         self.assertIsNotNone(match)
         self.assertEqual(match.group("gate"), "graphify_update_gate")
 
@@ -259,6 +260,6 @@ class MultilinePromptTests(unittest.TestCase):
     def test_multiline_prompt_matches_through_ansi_styling(self):
         styled = ("\x1b[2mEnter your answer. Finish with \x1b[0m\x1b[2m'.'\x1b[0m"
                   "\x1b[2m on its own line \x1b[0m")
-        self.assertRegex(styled, runner.MULTILINE_PROMPT)
+        self.assertRegex(runner.strip_ansi(styled), runner.MULTILINE_PROMPT)
         self.assertRegex("Finish with '.' on its own line", runner.MULTILINE_PROMPT)
 

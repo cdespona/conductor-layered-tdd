@@ -30,11 +30,20 @@ TIMEOUT_SECONDS = 1800
 FULL_LAYERS = ("L10-domain", "L20-service", "L30-http")
 MAX_GATES = 60
 MAX_SAME_GATE = 8
-ANSI = r"(?:\x1b\[[0-9;]*m)*"
-# Conductor styles "'.'" separately, so ANSI codes split the sentence.
-MULTILINE_PROMPT = r"Finish with" + ANSI + r" ?" + ANSI + r"'\.'"
-GATE_HEADER = re.compile(r"Agent: " + ANSI + r"(?P<gate>\w+_gate)" + ANSI + r"\s")
+# Every pattern runs on clean text: Terminal strips ANSI styling before
+# matching, because Conductor styles parts of one sentence separately.
+ANSI_SEQUENCE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|\r")
+MULTILINE_PROMPT = r"Finish with '\.' on its own line"
+GATE_HEADER = r"Agent: (?P<gate>\w+_gate)\s"
 OPTION_PROMPT = r"Select option[^:]*: "
+EOF = object()
+# A prompt waiting for input with no output for this long is one the runner
+# did not recognise: stop at once instead of waiting for TIMEOUT_SECONDS.
+STALL_SECONDS = 90
+PROMPT_TAIL = re.compile(
+    r"(Select option[^\n]*|Please provide[^\n]*|Enter your answer[^\n]*|Ctrl-D[^\n]*|"
+    r"[^\n]*\?\s*|[^\n]*:\s*)$"
+)
 OPTION_LINE = re.compile(r"\[(?P<number>\d+)\]\s+(?P<label>[^\r\n]+)")
 DEFAULT_INTENT = (
     "Keep the approved request contract and fix the reported problem inside the "
@@ -52,6 +61,86 @@ RECOVERY_GATES = {
     "layer_context_failure_gate",
     "confirm_gate",
 }
+
+
+class UnrecognisedPromptError(RuntimeError):
+    def __init__(self, waiting_for: list[str], tail: str) -> None:
+        super().__init__(f"unrecognised prompt while waiting for {waiting_for}")
+        self.waiting_for = waiting_for
+        self.tail = tail
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_SEQUENCE.sub("", text)
+
+
+class Terminal:
+    """Match Conductor prompts against ANSI-free text and send answers."""
+
+    def __init__(self, child, timeout: float = TIMEOUT_SECONDS, stall: float = STALL_SECONDS) -> None:
+        self.child = child
+        self.timeout = timeout
+        self.stall = stall
+        self.raw = ""
+        self.buffer = ""
+        self.before = ""
+        self.match: re.Match[str] | None = None
+
+    def feed(self, chunk: str) -> None:
+        self.raw += chunk
+        # Keep an escape sequence split across reads until it is complete.
+        cut = self.raw.rfind("\x1b")
+        if cut >= 0 and not ANSI_SEQUENCE.match(self.raw, cut):
+            ready, self.raw = self.raw[:cut], self.raw[cut:]
+        else:
+            ready, self.raw = self.raw, ""
+        self.buffer += strip_ansi(ready)
+
+    def search(self, patterns: list[object]) -> int | None:
+        found = None
+        for index, pattern in enumerate(patterns):
+            if pattern is EOF:
+                continue
+            match = re.search(pattern, self.buffer)
+            if match and (found is None or match.start() < found[1].start()):
+                found = (index, match)
+        if found is None:
+            return None
+        index, match = found
+        self.before, self.match = self.buffer[:match.start()], match
+        self.buffer = self.buffer[match.end():]
+        return index
+
+    def read(self) -> str:
+        return self.child.read_nonblocking(65536, timeout=1)
+
+    def expect(self, patterns: list[object]) -> int:
+        started = last_output = time.monotonic()
+        while True:
+            index = self.search(patterns)
+            if index is not None:
+                return index
+            try:
+                chunk = self.read()
+            except pexpect.TIMEOUT:
+                now = time.monotonic()
+                if now - started > self.timeout:
+                    raise
+                tail = self.buffer[-400:]
+                if now - last_output > self.stall and PROMPT_TAIL.search(tail.rstrip(" ") or "x"):
+                    raise UnrecognisedPromptError([str(p) for p in patterns if p is not EOF], tail)
+                continue
+            except pexpect.EOF:
+                if EOF in patterns:
+                    self.before, self.match = self.buffer, None
+                    self.buffer = ""
+                    return patterns.index(EOF)
+                raise
+            last_output = time.monotonic()
+            self.feed(chunk)
+
+    def sendline(self, text: str) -> None:
+        self.child.sendline(text)
 
 
 class UnexpectedGateError(RuntimeError):
@@ -235,31 +324,32 @@ def write_outcome(path: Path, outcome: dict[str, object]) -> None:
     path.write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
 
 
-def answer_gate(child: pexpect.spawn, answer: Answer) -> None:
-    child.sendline(str(answer.option))
+def field_prompts(field: str) -> list[str]:
+    # Single-line fields prompt "  <field>: "; multiline ones (the star
+    # free-text answer) ask to finish with a lone "." line instead.
+    return [MULTILINE_PROMPT, r"(?m)^\s*" + re.escape(field) + r": "]
+
+
+def answer_gate(terminal: Terminal, answer: Answer) -> None:
+    terminal.sendline(str(answer.option))
     if answer.field:
-        # Single-line fields prompt "  <field>: "; multiline ones (the star
-        # free-text answer) ask to finish with a lone "." line instead.
-        multiline = child.expect([
-            MULTILINE_PROMPT,
-            re.escape(answer.field) + ANSI + r": ",
-        ])
-        child.sendline(answer.value)
+        multiline = terminal.expect(field_prompts(answer.field))
+        terminal.sendline(answer.value)
         if multiline == 0:
-            child.sendline(".")
+            terminal.sendline(".")
 
 
-def drive(child: pexpect.spawn, state: PlaybookState) -> None:
+def drive(terminal: Terminal, state: PlaybookState) -> None:
     while True:
-        index = child.expect([GATE_HEADER, pexpect.EOF])
+        index = terminal.expect([GATE_HEADER, EOF])
         if index == 1:
             return
-        gate = child.match.group("gate")
+        gate = terminal.match.group("gate")
         state.gates.append(gate)
         if len(state.gates) > MAX_GATES or state.gates.count(gate) > MAX_SAME_GATE:
             raise UnexpectedGateError("a bounded gate route", gate)
-        child.expect(OPTION_PROMPT)
-        options = parse_options(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", child.before))
+        terminal.expect([OPTION_PROMPT])
+        options = parse_options(terminal.before)
         answer = decide(gate, options, state)
         if gate in RECOVERY_GATES:
             label = next((l for n, l in options if n == answer.option), "")
@@ -267,7 +357,7 @@ def drive(child: pexpect.spawn, state: PlaybookState) -> None:
                 {"gate": gate, "option": answer.option, "label": label,
                  "free_text": bool(answer.field == "answer"), "at": time.time()}
             )
-        answer_gate(child, answer)
+        answer_gate(terminal, answer)
         if gate == "layer_approval_gate" and answer.option in (1, 2):
             state.approved_layers += 1
 
@@ -340,11 +430,16 @@ def main() -> None:
         )
         child.logfile_read = log
         try:
-            drive(child, state)
+            drive(Terminal(child), state)
             child.close()
             exit_status = child.exitstatus
         except UnexpectedGateError as error:
             outcome.update(non_comparable_outcome(error, run_kind, run_layers))
+            child.close(force=True)
+            exit_status = None
+        except UnrecognisedPromptError as error:
+            outcome.update(status="unrecognised_prompt", claim_eligible=False,
+                           waiting_for=error.waiting_for, prompt_tail=error.tail)
             child.close(force=True)
             exit_status = None
         except pexpect.TIMEOUT:
