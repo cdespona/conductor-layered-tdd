@@ -25,6 +25,7 @@ RUNNER_SPEC = importlib.util.spec_from_file_location("run_fixed_playbook", RUNNE
 if RUNNER_SPEC is None or RUNNER_SPEC.loader is None:
     raise RuntimeError(f"cannot load {RUNNER_PATH}")
 run_fixed_playbook = importlib.util.module_from_spec(RUNNER_SPEC)
+sys.modules[RUNNER_SPEC.name] = run_fixed_playbook
 RUNNER_SPEC.loader.exec_module(run_fixed_playbook)
 
 
