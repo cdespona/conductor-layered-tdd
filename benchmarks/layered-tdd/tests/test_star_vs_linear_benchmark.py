@@ -253,3 +253,12 @@ class RecoveryCostTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultilinePromptTests(unittest.TestCase):
+    def test_multiline_prompt_matches_through_ansi_styling(self):
+        styled = ("\x1b[2mEnter your answer. Finish with \x1b[0m\x1b[2m'.'\x1b[0m"
+                  "\x1b[2m on its own line \x1b[0m")
+        self.assertRegex(styled, runner.MULTILINE_PROMPT)
+        self.assertRegex("Finish with '.' on its own line", runner.MULTILINE_PROMPT)
+

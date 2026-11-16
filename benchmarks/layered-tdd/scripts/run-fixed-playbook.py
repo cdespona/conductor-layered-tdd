@@ -31,6 +31,8 @@ FULL_LAYERS = ("L10-domain", "L20-service", "L30-http")
 MAX_GATES = 60
 MAX_SAME_GATE = 8
 ANSI = r"(?:\x1b\[[0-9;]*m)*"
+# Conductor styles "'.'" separately, so ANSI codes split the sentence.
+MULTILINE_PROMPT = r"Finish with" + ANSI + r" ?" + ANSI + r"'\.'"
 GATE_HEADER = re.compile(r"Agent: " + ANSI + r"(?P<gate>\w+_gate)" + ANSI + r"\s")
 OPTION_PROMPT = r"Select option[^:]*: "
 OPTION_LINE = re.compile(r"\[(?P<number>\d+)\]\s+(?P<label>[^\r\n]+)")
@@ -239,7 +241,7 @@ def answer_gate(child: pexpect.spawn, answer: Answer) -> None:
         # Single-line fields prompt "  <field>: "; multiline ones (the star
         # free-text answer) ask to finish with a lone "." line instead.
         multiline = child.expect([
-            r"Finish with '\.' on its own line",
+            MULTILINE_PROMPT,
             re.escape(answer.field) + ANSI + r": ",
         ])
         child.sendline(answer.value)
