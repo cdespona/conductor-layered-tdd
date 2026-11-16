@@ -166,6 +166,9 @@ class PlaybookState:
     graphify: bool = False
     intent: str = DEFAULT_INTENT
     intent_targets: tuple[str, ...] = ()
+    # Regexes for a hub brief that contradicts the intent: a human would not
+    # accept such a proposal, so the runner restates the intent instead.
+    intent_rejects: tuple[str, ...] = ()
     approved_layers: int = 0
     intent_given: bool = False
     gates: list[str] = field(default_factory=list)
@@ -205,7 +208,18 @@ def parse_options(text: str) -> list[tuple[int, str]]:
     ]
 
 
-def confirm_answer(options: list[tuple[int, str]], state: PlaybookState) -> Answer:
+def proposal_brief(text: str) -> str:
+    """The hub's brief from the rendered confirmation box, unwrapped."""
+    flat = re.sub(r"\s+", " ", re.sub(r"[│╭╮╰╯─]", " ", text))
+    match = re.search(r"Brief for [\w-]+: (.*?)(?: Consequences:| Or write something else|$)", flat)
+    return match.group(1).strip() if match else ""
+
+
+def contradicts_intent(text: str, state: PlaybookState) -> bool:
+    return any(re.search(pattern, text) for pattern in state.intent_rejects)
+
+
+def confirm_answer(options: list[tuple[int, str]], state: PlaybookState, text: str = "") -> Answer:
     """Answer the star confirmation gate by intent.
 
     Normal case (no intent targets): accept the hub proposal, else the first
@@ -213,7 +227,9 @@ def confirm_answer(options: list[tuple[int, str]], state: PlaybookState) -> Answ
     ltdd passes it in the gate feedback, so the first confirmation writes the
     intent as free text. Once given, accept only a hub proposal or alternative
     (both carry a brief) that goes to an intent target; plain retries carry no
-    decision and are never chosen. At the escalation cap, stop.
+    decision and are never chosen. A proposal whose brief contradicts the
+    intent is never accepted: the intent is restated as free text instead.
+    At the escalation cap, stop.
     """
     def target(label: str) -> str:
         return label.split(":", 1)[1].split("—", 1)[0].strip() if ":" in label else ""
@@ -235,8 +251,10 @@ def confirm_answer(options: list[tuple[int, str]], state: PlaybookState) -> Answ
             return Answer(recovery[0][0])
     else:
         if state.intent_given:
+            brief = proposal_brief(text)
             for number, label in accepts + alternatives:
-                if target(label) in state.intent_targets:
+                carried = brief if label.startswith("Accept:") else label
+                if target(label) in state.intent_targets and not contradicts_intent(carried, state):
                     return Answer(number)
         if free_text is not None:
             state.intent_given = True
@@ -244,7 +262,7 @@ def confirm_answer(options: list[tuple[int, str]], state: PlaybookState) -> Answ
     raise UnexpectedGateError("an intent-compatible confirmation choice", "confirm_gate")
 
 
-def decide(gate: str, options: list[tuple[int, str]], state: PlaybookState) -> Answer:
+def decide(gate: str, options: list[tuple[int, str]], state: PlaybookState, text: str = "") -> Answer:
     """Return the fixed playbook answer for one gate presentation."""
     star = state.flow == "star"
     happy = {
@@ -288,7 +306,7 @@ def decide(gate: str, options: list[tuple[int, str]], state: PlaybookState) -> A
     if gate in recovery:
         return recovery[gate]
     if gate == "confirm_gate" and star:
-        return confirm_answer(options, state)
+        return confirm_answer(options, state, text)
     raise UnexpectedGateError("a known playbook gate", gate)
 
 
@@ -352,7 +370,7 @@ def drive(terminal: Terminal, state: PlaybookState) -> None:
             raise UnexpectedGateError("a bounded gate route", gate)
         terminal.expect([OPTION_PROMPT])
         options = parse_options(terminal.before)
-        answer = decide(gate, options, state)
+        answer = decide(gate, options, state, terminal.before)
         if gate in RECOVERY_GATES:
             label = next((l for n, l in options if n == answer.option), "")
             state.recovery.append(
@@ -394,6 +412,7 @@ def main() -> None:
         graphify=bool(case.get("graphify")),
         intent=str(case.get("intent") or DEFAULT_INTENT),
         intent_targets=tuple(case.get("intent_targets") or ()),
+        intent_rejects=tuple(case.get("intent_rejects") or ()),
     )
     run_log.parent.mkdir(parents=True, exist_ok=True)
     debug_log = run_log.with_name(f"{run_log.name}.conductor-debug.log")

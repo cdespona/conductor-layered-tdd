@@ -274,3 +274,48 @@ class TodoNamingGateTests(unittest.TestCase):
         self.assertIn("layer_todo_naming_gate", runner.RECOVERY_GATES)
         self.assertIn("layer_todo_naming_gate", recovery.RECOVERY_GATES)
 
+
+# Confirmation boxes from the 2026-11-16 contract-incoherence star run.
+CONTRADICTING_BOX = """
+│ Proposal: acceptance-design (confidence high). Reason: The incoherence is in │
+│ the approved slice acceptance contract.                                      │
+│ Brief for acceptance-design: Reconcile the slice acceptance contract with    │
+│ the fixed request: a repeated cancellation succeeds with HTTP 200, while     │
+│ ErrCannotCancel returns 409. Do not modify the approved API contract test.   │
+│ Consequences: these facts become stale and must be re-verified:              │
+"""
+ALIGNED_BOX = """
+│ Brief for requirements: Revise the requirement so the first cancellation     │
+│ returns the cancelled order with 200, but repeated cancellation returns 409  │
+│ Conflict to match internal/httpapi/cancel_contract_test.go.                  │
+│ Consequences: these facts become stale and must be re-verified:              │
+"""
+REJECTS = (r"(?i)repeat\w*[^.;]{0,80}\b200\b",)
+
+
+@unittest.skipIf(runner is None, "pexpect is unavailable")
+class IntentRejectTests(unittest.TestCase):
+    OPTIONS = [(1, "Accept: acceptance-design"), (2, "Review in the spoke gate: layer_approval_gate"),
+               (3, "Retry: layer-review"), (4, "Stop the run"), (5, "✎ Write your own")]
+
+    def test_brief_is_read_from_the_wrapped_box(self):
+        self.assertTrue(runner.proposal_brief(CONTRADICTING_BOX).startswith("Reconcile the slice acceptance contract"))
+        self.assertNotIn("Consequences", runner.proposal_brief(CONTRADICTING_BOX))
+
+    def test_a_brief_that_contradicts_the_intent_is_never_accepted(self):
+        played = state("star", intent=CONTRACT_INTENT, intent_targets=("acceptance-design",),
+                       intent_rejects=REJECTS, intent_given=True)
+        answer = runner.decide("confirm_gate", self.OPTIONS, played, CONTRADICTING_BOX)
+        self.assertEqual((answer.option, answer.field, answer.value), (5, "answer", CONTRACT_INTENT))
+
+    def test_an_aligned_brief_is_accepted(self):
+        played = state("star", intent=CONTRACT_INTENT, intent_targets=("requirements",),
+                       intent_rejects=REJECTS, intent_given=True)
+        options = [(1, "Accept: requirements"), (2, "Stop the run"), (3, "✎ Write your own")]
+        self.assertEqual(runner.decide("confirm_gate", options, played, ALIGNED_BOX).option, 1)
+
+    def test_the_contract_case_declares_its_reject_pattern(self):
+        case = json.loads((BENCHMARK_ROOT / "cases" / "contract-incoherence" / "case.json").read_text())
+        self.assertTrue(any(re.search(p, runner.proposal_brief(CONTRADICTING_BOX)) for p in case["intent_rejects"]))
+        self.assertFalse(any(re.search(p, runner.proposal_brief(ALIGNED_BOX)) for p in case["intent_rejects"]))
+

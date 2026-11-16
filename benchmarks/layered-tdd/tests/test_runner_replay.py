@@ -73,7 +73,7 @@ def replay(text: str, flow: str, seed: int = 7) -> list[str]:
         numbers = [number for number, _ in options]
         if numbers != list(range(1, len(options) + 1)):
             raise AssertionError(f"{gate}: options did not parse: {options}")
-        answer = runner.decide(gate, options, state)
+        answer = runner.decide(gate, options, state, terminal.before)
         if answer.option not in numbers:
             raise AssertionError(f"{gate}: playbook chose missing option {answer.option}")
         # Whatever the recorded run selected, its follow-up prompt must be one
