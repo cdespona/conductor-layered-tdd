@@ -23,6 +23,7 @@ RECOVERY_GATES = {
     "test_author_preparation_gate",
     "test_author_result_gate",
     "layer_context_failure_gate",
+    "layer_todo_naming_gate",
     "confirm_gate",
 }
 APPROVALS = {"approve_more_layers", "approve_final_review"}

@@ -263,3 +263,14 @@ class MultilinePromptTests(unittest.TestCase):
         self.assertRegex(runner.strip_ansi(styled), runner.MULTILINE_PROMPT)
         self.assertRegex("Finish with '.' on its own line", runner.MULTILINE_PROMPT)
 
+
+@unittest.skipIf(runner is None, "pexpect is unavailable")
+class TodoNamingGateTests(unittest.TestCase):
+    def test_todo_naming_failure_revises_the_map_with_the_intent(self):
+        options = [(1, "Revise the layer map and its todos."), (2, "Stop this slice.")]
+        for flow in ("linear", "star"):
+            answer = runner.decide("layer_todo_naming_gate", options, state(flow, intent="Fix the todo names."))
+            self.assertEqual((answer.option, answer.field, answer.value), (1, "feedback", "Fix the todo names."))
+        self.assertIn("layer_todo_naming_gate", runner.RECOVERY_GATES)
+        self.assertIn("layer_todo_naming_gate", recovery.RECOVERY_GATES)
+

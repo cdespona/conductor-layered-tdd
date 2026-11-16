@@ -59,6 +59,7 @@ RECOVERY_GATES = {
     "test_author_preparation_gate",
     "test_author_result_gate",
     "layer_context_failure_gate",
+    "layer_todo_naming_gate",
     "confirm_gate",
 }
 
@@ -282,6 +283,7 @@ def decide(gate: str, options: list[tuple[int, str]], state: PlaybookState) -> A
         "test_author_preparation_gate": Answer(1, "feedback", state.intent),
         "test_author_result_gate": Answer(1, "feedback", state.intent),
         "layer_context_failure_gate": Answer(1, "feedback", state.intent),
+        "layer_todo_naming_gate": Answer(1, "feedback", state.intent),
     }
     if gate in recovery:
         return recovery[gate]
