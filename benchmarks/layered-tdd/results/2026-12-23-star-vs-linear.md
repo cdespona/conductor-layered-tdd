@@ -122,6 +122,11 @@ did not.
 ## Limits
 
 - Three runs per cell. Differences of a few percent are noise.
+- The human's answer was readable inside the project. `materialize` copied
+  `gates.md` and the case metadata into `.benchmark/`, and in three of the five
+  incoherence runs with surviving logs the acceptance planner opened them:
+  linear run 3 before the human had answered, star runs 2 and 3 only afterwards.
+  The requirements griller, which reports the conflict first, never did.
 - The runs span several versions. Linear run 1 of both cases predates the
   layer-todo naming fix (#17), and the ruling fix (#18) came after star run 1 of
   the normal case. Run 1 of three cells used Conductor 0.1.44; the rest used
