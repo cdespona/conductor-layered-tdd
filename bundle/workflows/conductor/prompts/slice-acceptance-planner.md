@@ -30,7 +30,10 @@ implement the feature's business logic. Never mock the connection being proved.
 The four acceptance responsibilities (scenario, DSL, driver, real application)
 are distinct from architectural implementation layers; no framework is required.
 
-JSON fields (all are required unless explicitly conditional):
+JSON fields (all are required unless explicitly conditional). `scenario`,
+`boundary`, `design_decisions`, `determinism` and `setup_safety` are a nonempty
+string or an array of nonempty strings; `readiness_command` and
+`regression_command` are one string each:
 
 | Field | Value |
 | --- | --- |
