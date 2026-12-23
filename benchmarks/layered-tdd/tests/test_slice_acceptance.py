@@ -283,6 +283,35 @@ class SliceAcceptanceTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "invalid acceptance file scope: AGENTS.md"):
                 acceptance.read_plan(self.plan_path)
 
+    def test_prose_fields_may_be_a_list_of_statements(self):
+        # A planner wrote design_decisions as a list and was told it was "missing" until the run stopped.
+        for key in acceptance.PROSE_FIELDS:
+            self.plan[key] = ["First decision.", "Second decision."]
+        self.write_plan()
+        self.assertTrue(self.prepare()["proceed"])
+
+    def test_field_errors_say_what_is_wrong(self):
+        for key, value, message in (
+            ("design_decisions", None, "missing acceptance design field: design_decisions"),
+            ("design_decisions", " ", "empty acceptance design field: design_decisions"),
+            ("design_decisions", [], "empty acceptance design field: design_decisions"),
+            ("design_decisions", {"a": "b"}, "design_decisions must be a string or an array of strings, not dict"),
+            ("design_decisions", ["ok", ""], "design_decisions must contain only nonempty strings"),
+            ("design_decisions", ["ok", 3], "design_decisions must contain only nonempty strings"),
+            ("regression_command", ["go", "test"], "regression_command must be a string, not list"),
+        ):
+            with self.subTest(key=key, value=value):
+                self.plan_path.write_text(json.dumps(dict(self.plan, **{key: value})))
+                with self.assertRaisesRegex(ValueError, message):
+                    acceptance.read_plan(self.plan_path)
+
+    def test_every_bad_field_is_reported_at_once(self):
+        plan = dict(self.plan, readiness_command=["x"])
+        del plan["boundary"]
+        self.plan_path.write_text(json.dumps(plan))
+        with self.assertRaisesRegex(ValueError, "missing acceptance design field: boundary; .*readiness_command must be a string"):
+            acceptance.read_plan(self.plan_path)
+
     def test_symlink_created_during_support_does_not_expand_scope(self):
         self.prepare()
         self.build()

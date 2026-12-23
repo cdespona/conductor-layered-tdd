@@ -50,6 +50,29 @@ def paths(values, forbidden=False):
     return sorted(set(values))
 
 
+# People read the prose fields, so a list of statements is as good as one text.
+# Commands are executed and must be one string.
+PROSE_FIELDS = ("scenario", "boundary", "design_decisions", "determinism", "setup_safety")
+COMMAND_FIELDS = ("readiness_command", "regression_command")
+
+
+def field_problem(plan, key):
+    if key not in plan or plan[key] is None:
+        return f"missing acceptance design field: {key}"
+    value = plan[key]
+    if isinstance(value, str):
+        return "" if value.strip() else f"empty acceptance design field: {key}"
+    if key in COMMAND_FIELDS:
+        return f"acceptance design field {key} must be a string, not {type(value).__name__}"
+    if not isinstance(value, list):
+        return f"acceptance design field {key} must be a string or an array of strings, not {type(value).__name__}"
+    if not value:
+        return f"empty acceptance design field: {key}"
+    if not all(isinstance(item, str) and item.strip() for item in value):
+        return f"acceptance design field {key} must contain only nonempty strings"
+    return ""
+
+
 def read_plan(path):
     plan = json.loads(path.read_text())
     if not isinstance(plan, dict):
@@ -58,10 +81,9 @@ def read_plan(path):
         raise ValueError("mode must be behavior or preservation")
     if plan.get("unresolved_questions") != []:
         raise ValueError("resolve all acceptance design questions before approval")
-    for key in ("scenario", "boundary", "design_decisions", "determinism", "setup_safety",
-                "readiness_command", "regression_command"):
-        if not isinstance(plan.get(key), str) or not plan[key].strip():
-            raise ValueError(f"missing acceptance design field: {key}")
+    problems = [problem for key in PROSE_FIELDS + COMMAND_FIELDS if (problem := field_problem(plan, key))]
+    if problems:
+        raise ValueError("; ".join(problems))
     for key in ("allowed_files", "protected_files", "forbidden_files"):
         plan[key] = paths(plan.get(key), forbidden=key == "forbidden_files")
     if set(plan["allowed_files"]) & set(plan["forbidden_files"]):
