@@ -319,3 +319,27 @@ class IntentRejectTests(unittest.TestCase):
         self.assertTrue(any(re.search(p, runner.proposal_brief(CONTRADICTING_BOX)) for p in case["intent_rejects"]))
         self.assertFalse(any(re.search(p, runner.proposal_brief(ALIGNED_BOX)) for p in case["intent_rejects"]))
 
+
+@unittest.skipIf(runner is None, "pexpect is unavailable")
+class RunEndTests(unittest.TestCase):
+    """The 2026-12-23 star run reopened L30 from the final review, then stopped."""
+
+    def test_reapproving_after_the_last_layer_goes_to_the_final_review(self):
+        self.assertEqual([runner.layer_approval_response("full", i, 3)[0] for i in range(5)], [1, 1, 2, 2, 2])
+
+    def test_a_stopped_run_is_not_completed_even_with_every_layer_approved(self):
+        self.assertEqual(runner.run_status("full", 0, 4, 3, "stopped"), "stopped")
+        self.assertEqual(runner.run_status("full", 0, 3, 3, ""), "stopped")
+        self.assertEqual(runner.run_status("full", 0, 3, 3, "done"), "completed")
+        self.assertEqual(runner.run_status("full", 0, 2, 3, "done"), "stopped")
+        self.assertEqual(runner.run_status("one-layer-diagnostic", 0, 1, 1, "stopped"), "completed")
+
+    def test_terminal_step_is_read_from_the_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "events.jsonl"
+            log.write_text("\n".join(json.dumps(e) for e in (
+                {"type": "agent_started", "data": {"agent_name": "star_step"}},
+                {"type": "agent_started", "data": {"agent_name": "stopped"}},
+                {"type": "workflow_completed", "data": {"status": "success"}})))
+            self.assertEqual(runner.terminal_step(log), "stopped")
+        self.assertEqual(runner.terminal_step(None), "")

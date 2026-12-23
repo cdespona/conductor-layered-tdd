@@ -198,7 +198,9 @@ def layer_approval_response(
     if run_kind == "one-layer-diagnostic":
         # "Stop this slice": option 4 in ltdd, 5 in the star (after Redirect).
         return (5 if flow == "star" else 4), ""
-    return (2 if index == layer_count - 1 else 1), "feedback"
+    # A layer re-approved after the last one (the star reopened it from the
+    # final review) leaves no layer to select either: go to the final review.
+    return (2 if index >= layer_count - 1 else 1), "feedback"
 
 
 def parse_options(text: str) -> list[tuple[int, str]]:
@@ -382,6 +384,28 @@ def drive(terminal: Terminal, state: PlaybookState) -> None:
             state.approved_layers += 1
 
 
+def terminal_step(events_log: Path | None) -> str:
+    """Terminal step the workflow reached: Conductor exits 0 for ``stopped`` too."""
+    if events_log is None or not events_log.is_file():
+        return ""
+    last = ""
+    for line in events_log.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            event = json.loads(line)
+            name = (event.get("data") or {}).get("agent_name")
+            if event.get("type") == "agent_started" and name in {"done", "stopped", "failed"}:
+                last = name
+    return last
+
+
+def run_status(run_kind: str, exit_status: int | None, approved: int, expected: int, terminal: str) -> str:
+    if exit_status != 0:
+        return "stopped"
+    if run_kind != "full":
+        return "completed"
+    return "completed" if approved >= expected and terminal == "done" else "stopped"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the fixed layered-TDD benchmark playbook.")
     parser.add_argument("project", type=Path)
@@ -468,11 +492,7 @@ def main() -> None:
             child.close(force=True)
             exit_status = None
 
-    if "status" not in outcome:
-        expected = len(run_layers)
-        completed = exit_status == 0 and state.approved_layers >= (0 if run_kind != "full" else expected)
-        outcome["status"] = "completed" if completed else "stopped"
-        outcome["exit_status"] = exit_status
+    outcome["exit_status"] = exit_status
     outcome.update(
         gates=state.gates,
         human_gates=len(state.gates),
@@ -483,6 +503,10 @@ def main() -> None:
         run_id=run_id,
     )
     preserved = preserve_event_log(run_id, events_log)
+    outcome["terminal_step"] = terminal_step(preserved)
+    outcome.setdefault("status", run_status(
+        run_kind, exit_status, state.approved_layers, len(run_layers), str(outcome["terminal_step"])
+    ))
     outcome["events_log"] = str(preserved) if preserved else None
     write_outcome(outcome_log, outcome)
     print(f"Run log: {run_log}")
