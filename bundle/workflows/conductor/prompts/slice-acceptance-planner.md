@@ -92,6 +92,12 @@ describe its failure on the product as it was before the layers. The script chec
 that: it reuses the earlier evidence if the support files did not change, and
 otherwise runs the test on that earlier product. A new acceptance test must fail
 on the current product.
+
+A test that you correct, or that still fails, fails for another reason than
+before the layers. Do not keep its old `expected_failure_marker`: run it, or read
+its assertion, and declare the failure that the current product gives with the
+corrected test. List only files that still need a change in `allowed_files`; use
+`[]` when the support is already correct, and the build step is skipped.
 {% endfor %}
 
 Keep commands transparent and reviewable. Never blanket-ignore suite failures or

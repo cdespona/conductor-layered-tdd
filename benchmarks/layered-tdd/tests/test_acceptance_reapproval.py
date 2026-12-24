@@ -202,6 +202,34 @@ class ReapprovalTests(unittest.TestCase):
         self.plan["reapproval"]["known_failures"][0]["expected_failure_marker"] = "something else"
         self.assertFalse(self.verify()["proceed"])
 
+    def test_a_stale_failure_marker_is_reported_with_what_the_test_printed(self):
+        # First real run: the changed test kept the marker of the first contract.
+        self.late_contract()
+        self.plan["acceptance_tests"][1]["expected_failure_marker"] = "repeat should answer 200"
+        summary = self.verify()["summary"]
+        self.assertIn("acceptance test test_repeat did not produce the approved behavioral red evidence", summary)
+        self.assertIn("expected_failure_marker 'repeat should answer 200' is not in its output", summary)
+        self.assertIn("repeat should answer 409", summary)
+        self.assertNotIn("red_result_line", summary)
+
+    def test_a_green_test_that_should_be_red_reports_exit_code_and_line(self):
+        product("200", "200")
+        summary = self.verify()["summary"]
+        self.assertIn("exit code 0, expected 1", summary)
+        self.assertIn("red_result_line", summary)
+
+    def test_a_plan_without_files_needs_no_builder(self):
+        self.late_contract()
+        self.prepare()
+        self.assertIs(acceptance.prepare(PLAN)["build_required"], True)
+        self.plan["allowed_files"] = []
+        PLAN.write_text(json.dumps(self.plan))
+        prepared = acceptance.prepare(PLAN)
+        self.addCleanup(Path(prepared["state_path"]).unlink, missing_ok=True)
+        self.assertIs(prepared["build_required"], False)
+        result = acceptance.execute("verify", Path(prepared["state_path"]))
+        self.assertTrue(result["proceed"], result["summary"])
+
     def test_a_known_failure_that_passes_blocks(self):
         self.late_contract()
         product("200", "409")

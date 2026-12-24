@@ -221,7 +221,8 @@ def prepare(plan_path):
         state_path = Path(f.name)
     save(state_path, state)
     return {"proceed": True, "state_path": str(state_path),
-            "regression_command": plan["regression_command"], "summary": "Human-approved support scope frozen."}
+            "regression_command": plan["regression_command"], "build_required": bool(plan["allowed_files"]),
+            "summary": "Human-approved support scope frozen."}
 
 
 def fingerprints(plan):
@@ -243,6 +244,21 @@ def matches(result, test, color):
     expected_exit = 0 if color == "green" else test["expected_red_exit"]
     return (result["exit_code"] == expected_exit and test[color + "_result_line"] in log.splitlines()
             and (color == "green" or test["expected_failure_marker"] in log))
+
+
+def mismatch(result, test, color):
+    """Say which declared evidence is wrong and what the test printed, so the plan or the test can be corrected."""
+    log = Path(result["evidence_path"]).read_text(errors="replace")
+    expected_exit = 0 if color == "green" else test["expected_red_exit"]
+    problems = []
+    if result["exit_code"] != expected_exit:
+        problems.append(f"exit code {result['exit_code']}, expected {expected_exit}")
+    if test[color + "_result_line"] not in log.splitlines():
+        problems.append(f"{color}_result_line {test[color + '_result_line']!r} is not in its output")
+    if color == "red" and test["expected_failure_marker"] not in log:
+        problems.append(f"expected_failure_marker {test['expected_failure_marker']!r} is not in its output")
+    printed = " | ".join(line.strip() for line in log.splitlines() if line.strip() and not line.startswith("====="))
+    return f": {'; '.join(problems)}. It printed: {printed[:700]}"
 
 
 def run_test(test, kind="slice-acceptance", command=None):
@@ -281,7 +297,8 @@ def check_known_failures(plan, failures, full, evidence):
             if matches(result, failure, "green"):
                 return f"known failure {failure['id']} already passes; remove it"
             if not matches(result, failure, "red"):
-                return f"known failure {failure['id']} did not fail for the declared reason"
+                return (f"known failure {failure['id']} did not fail for the declared reason"
+                        + mismatch(result, failure, "red"))
     return ""
 
 
@@ -354,7 +371,8 @@ def run_checks(plan, final=False, earlier=None):
                     already_green.append(f"{test['id']} ({proof})")
                     break
                 phase = "green" if final else "behavioral red"
-                return False, evidence, f"acceptance test {test['id']} did not produce the approved {phase} evidence"
+                return False, evidence, (f"acceptance test {test['id']} did not produce the approved {phase} evidence"
+                                         + mismatch(result, test, color))
         if already_green:
             notes.append("already green: " + ", ".join(already_green))
     if final:

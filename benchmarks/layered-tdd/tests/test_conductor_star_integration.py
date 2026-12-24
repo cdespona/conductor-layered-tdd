@@ -373,11 +373,17 @@ class LateContractFixture(StarFixture):
             plan = json.loads(path.read_text())
             plan["regression_command"] = self.regression
             plan["acceptance_tests"].append(self.entry("Acceptance", "tests/acceptance.py", "test_repeat",
-                                                       f"repeat should be {self.expected()}"))
+                                                       "repeat should be " + ("refused" if self.plans == 3 else "accepted")))
             if self.plans > 1:
                 self.test.assertIn("- R1: ", prompt)
                 self.test.assertIn("### Re-approval after a human ruling", prompt)
                 plan["protected_files"].append(LAYER_TEST)
+                # As in the first real run: plan 2 keeps the old failure marker of the
+                # changed test; plan 3 corrects it and has no file left to change.
+                if self.plans == 3:
+                    self.test.assertIn("Latest acceptance failure: acceptance test test_repeat", prompt)
+                    self.test.assertIn("'repeat should be accepted' is not in its output", prompt)
+                    plan["allowed_files"] = []
                 plan["reapproval"] = dict(
                     ruling="R1", regression_command="python3 tests/layer_check.py -v Layer",
                     known_failures=[self.entry("Contract", LAYER_TEST, "test_contract", "the contract refuses a repeat")])
@@ -386,6 +392,8 @@ class LateContractFixture(StarFixture):
             path.write_text(json.dumps(plan))
             return result
         if name == "slice_acceptance_builder":
+            self.builds += 1
+            (self.test.assertIn if self.plans > 1 else self.test.assertNotIn)("### Re-approval", prompt)
             result = super().model(agent, prompt, context)
             write("tests/acceptance.py", LATE_ACCEPTANCE.replace("REPEAT", self.expected()))
             return result
@@ -402,6 +410,9 @@ class LateContractFixture(StarFixture):
             return contract(summary="Repeat refused", **fields)
         if name == "hub":
             self.steps.append(name)
+            if self.steps.count(name) > 1:
+                return dict(next="acceptance-design", reason="The declared marker is old.", alternatives=[],
+                            confidence="high", brief="Declare today's failure of test_repeat.")
             return dict(next="requirements", reason="The contract test wins.", alternatives=[], confidence="high",
                         brief="tests/layer_check.py rules: a repeat is refused. Correct requirements and acceptance.")
         if name == "requirements_reviser":
@@ -426,7 +437,7 @@ class LateContractFixture(StarFixture):
     async def human(self, prompt):
         if prompt.name == "confirm_gate":
             self.steps.append(prompt.name)
-            choice = next(choice for choice in prompt.choices if choice.label == "Accept: requirements")
+            choice = next(choice for choice in prompt.choices if choice.label.startswith("Accept: "))
             return GateResponse(choice.value, choice.label, {}, prompt.prompt_id)
         if prompt.name == "slice_acceptance_validation_gate" and self.plans > 1:
             self.steps.append(prompt.name)
@@ -536,7 +547,7 @@ class ConductorStarIntegration(unittest.TestCase):
             fixture = LateContractFixture(self)
             result = asyncio.run(fixture.run(fixture.setup()))
             self.assertEqual(result["status"], "complete", fixture.steps)
-            self.assertEqual((fixture.plans, fixture.implementor_calls, fixture.steps.count("hub")), (2, 2, 1))
+            self.assertEqual((fixture.plans, fixture.builds, fixture.implementor_calls, fixture.steps.count("hub")), (3, 2, 2, 2))
             self.assertEqual(fixture.steps.count("layer_map_reviser"), 2)
             self.assertIn("'repeat': 'refused'", Path(PRODUCT).read_text())
             ledger, _ = ledger_events()

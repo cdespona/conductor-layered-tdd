@@ -1218,6 +1218,10 @@ agents:
       - workflow.input.test_command
       - slice_acceptance_design_gate.output?
       - slice_acceptance_validation_gate.output?
+      - slice_acceptance_prepare.output?
+      - slice_acceptance_verify.output?
+      - slice_acceptance_approve.output?
+      - slice_acceptance_final.output?
       - star_step.output.brief?
       - star_step.output.rulings?
     prompt: !file prompts/slice-acceptance-planner.md
@@ -1286,6 +1290,8 @@ agents:
       - "{{ slice_acceptance_planner.output.artifact_path }}"
     routes:
       - to: slice_acceptance_builder
+        when: "{{ output.proceed and output.build_required }}"
+      - to: slice_acceptance_verify
         when: "{{ output.proceed }}"
       - to: star_step
 

@@ -323,15 +323,16 @@ class SliceAcceptanceTests(unittest.TestCase):
 
 class SliceAcceptanceRoutingTests(unittest.TestCase):
     @staticmethod
-    def blocks():
-        content = WORKFLOW.read_text()
+    def blocks(workflow=WORKFLOW):
+        content = workflow.read_text()
         return {part.splitlines()[0]: part for part in content.split("  - name: ")[1:]}
 
     def test_planner_revision_sees_the_failure_that_blocked_acceptance(self):
-        planner = self.blocks()["slice_acceptance_planner"]
+        planners = [self.blocks(flow)["slice_acceptance_planner"] for flow in (WORKFLOW, WORKFLOW.with_name("layered-star.yaml"))]
         prompt = (WORKFLOW.parent / "prompts" / "slice-acceptance-planner.md").read_text()
         for step in ("slice_acceptance_prepare", "slice_acceptance_verify", "slice_acceptance_approve", "slice_acceptance_final"):
-            self.assertIn(f"- {step}.output?", planner)
+            for planner in planners:
+                self.assertIn(f"- {step}.output?", planner)
             self.assertIn(step, prompt.split("Latest acceptance failure")[0].rsplit("{% endfor %}", 1)[-1])
         self.assertIn("Latest acceptance failure: {{ step.output.summary }}", prompt)
 
