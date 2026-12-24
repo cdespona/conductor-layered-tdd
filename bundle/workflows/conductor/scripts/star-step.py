@@ -876,8 +876,10 @@ class StarStep:
         stale = sorted(key for key, record in self.snap["facts"].items() if record.get("stale"))
         legal = [name for name in self.catalog.spokes if star_guard.legal(name, self.snap, self.catalog, self.environment)]
         escalations = self.snap["escalations"]
+        rulings = self.snap.setdefault("rulings", [])
         return {
             "objective": self.snap.get("objective", ""),
+            **({"objective_corrected_by": {r["id"]: r["text"] for r in rulings}} if rulings else {}),
             "slice_target": self.snap.get("plan_dir", ""),
             "escalation": self.snap.get("hub_request"),
             "last_spoke": self.snap.get("last", {}),
@@ -888,7 +890,7 @@ class StarStep:
             "facts": facts,
             "stale_facts": stale,
             "open_incoherences": [i for i in self.snap["incoherences"] if i.get("status") == "open"],
-            "human_rulings": self.snap.setdefault("rulings", []),
+            "human_rulings": rulings,
             "human_notes": self.snap.get("human_notes", []),
             "hub_decisions": self.snap.get("hub_decisions", []),
             "open_violation": self.snap.get("violation"),

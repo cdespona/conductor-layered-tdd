@@ -31,6 +31,10 @@ Hard rules:
   supersede the original request and any artifact that contradicts them. Never
   propose a brief that contradicts a ruling; when a spoke re-raises a ruled
   conflict, send it back with a brief that applies the ruling.
+- `objective` is the original request and is never rewritten. When
+  `objective_corrected_by` is present, those rulings replace the parts of the
+  objective they contradict. Before you mention a behavior in `brief`, check it
+  against them and state the ruled value, never the old one.
 - A ruling's `applied_by` lists the spokes that finished their artifact after the
   ruling, with it in view and with human approval. That part is done, even if the
   ruling's text still asks for it. Do not send the run back to one of them for

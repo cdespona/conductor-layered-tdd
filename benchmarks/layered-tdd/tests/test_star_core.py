@@ -645,6 +645,17 @@ class StarStepTests(unittest.TestCase):
         self.assertEqual(step.rulings_text(), "")
         self.assertEqual([n["text"] for n in step.hub_input()["human_notes"]], ["Keep the response of GET unchanged."])
 
+    def test_the_objective_is_marked_as_corrected_by_the_rulings(self):
+        step = self.working_on("verify")
+        self.assertNotIn("objective_corrected_by", step.hub_input())
+        step.record_ruling("Only a note.")
+        self.assertNotIn("objective_corrected_by", step.hub_input())
+        step.snap["rulings"] = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": []}]
+        seen = step.hub_input()
+        self.assertEqual(seen["objective"], "Cancel orders")  # The original text is kept.
+        self.assertEqual(seen["objective_corrected_by"], {"R1": self.RULING})
+        self.assertEqual(list(seen)[:2], ["objective", "objective_corrected_by"])
+
     def test_repeating_a_ruling_does_not_add_a_note(self):
         step = self.working_on("verify")
         step.snap["rulings"] = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": []}]
