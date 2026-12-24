@@ -30,7 +30,7 @@ def todo(layer: str, status: str = "skeleton") -> str:
     return f"---\nstatus: {status}\nselected_layer: {layer}\nwork_kind: behavior\n---\n# {layer}\n"
 
 
-class NameLayerTodosTests(unittest.TestCase):
+class LayerMapCase(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -48,6 +48,8 @@ class NameLayerTodosTests(unittest.TestCase):
     def names(self) -> list[str]:
         return sorted(p.name for p in (self.plan / "layers").iterdir())
 
+
+class NameLayerTodosTests(LayerMapCase):
     def test_agent_chosen_names_become_canonical_and_the_matrix_follows(self):
         self.map.write_text(layer_map([("L10-domain", "layers/L10-domain-todo.md"),
                                        ("L20-service", "layers/L20-service.todo.md")]))
@@ -111,6 +113,44 @@ class NameLayerTodosTests(unittest.TestCase):
         self.assertEqual(router.selected_todo(self.map, "L10").name, "L10.md")
 
 
+class KnownFailuresLayerTests(LayerMapCase):
+    """After a re-approval one layer must own every known regression failure."""
+
+    def declare(self, *rows, failures=("TestA", "TestB")):
+        (self.plan / "02-slice-acceptance.json").write_text(json.dumps(
+            {"reapproval": {"ruling": "R1", "known_failures": [{"id": i} for i in failures]}}))
+        table = "\n## Known Failures\n\n| Test | Layer ID |\n| --- | --- |\n" + "".join(
+            f"| `{test}` | `{layer}` |\n" for test, layer in rows) if rows else ""
+        self.map.write_text(layer_map([("L10", "layers/L10.md"), ("L30", "layers/L30.md")], table))
+        self.write("L10.md", todo("L10"))
+        self.write("L30.md", todo("L30"))
+
+    def test_one_layer_with_every_failure_is_accepted(self):
+        self.declare(("TestA", "L30"), ("TestB", "L30"))
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(layer_matrix.known_failures_layer(self.map), "L30")
+
+    def test_bad_declarations_fail_before_the_gate(self):
+        for rows, message in (
+            ((), "no '## Known Failures' section"),
+            ((("TestA", "L30"),), "not assigned to a layer: TestB"),
+            ((("TestA", "L10"), ("TestB", "L30")), "one layer must fix every known failure"),
+            ((("TestA", "L99"), ("TestB", "L99")), "not in the Layer Matrix: L99"),
+            ((("TestA", "L30"), ("TestB", "L30"), ("TestC", "L30")), "not known failures of the approved plan: TestC"),
+        ):
+            with self.subTest(message=message):
+                self.declare(*rows)
+                result = self.run_script()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+
+    def test_plans_without_known_failures_need_no_declaration(self):
+        self.declare(failures=())
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(layer_matrix.known_failures_layer(self.map), "")
+
+
 class NamingRoutesTests(unittest.TestCase):
     @staticmethod
     def blocks(path: Path) -> dict[str, str]:
@@ -141,7 +181,7 @@ class NamingRoutesTests(unittest.TestCase):
         prompt = (WORKFLOW_ROOT / "prompts" / "layer-mapper.md").read_text()
         self.assertIn("`layers/<layer id>.md`", prompt)
         reviser = (WORKFLOW_ROOT / "prompts" / "layer-map-reviser.md").read_text()
-        self.assertIn("Todo naming failed: {{ step.output.stderr }}", reviser)
+        self.assertIn("Layer map check failed: {{ step.output.stderr }}", reviser)
 
 
 if __name__ == "__main__":

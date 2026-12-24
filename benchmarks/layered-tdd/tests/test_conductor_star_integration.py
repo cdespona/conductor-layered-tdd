@@ -275,6 +275,173 @@ class StarFixture:
         )), timeout=90)
 
 
+LATE_ACCEPTANCE = """import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+class Acceptance(unittest.TestCase):
+    def __str__(self):
+        return self.id()
+
+    def cancel(self, status):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "order.json"
+            path.write_text(json.dumps({"status": status}))
+            subprocess.run([sys.executable, "tests/order_cli.py", str(path)], check=True)
+            return json.loads(path.read_text())
+
+    def test_cancel(self):
+        self.assertEqual(self.cancel("pending")["status"], "cancelled", "order should be cancelled")
+
+    def test_repeat(self):
+        self.assertEqual(self.cancel("cancelled").get("repeat"), "REPEAT", "repeat should be REPEAT")
+
+
+if __name__ == "__main__":
+    unittest.main()
+"""
+
+LATE_LAYER_CHECK = """import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.orders import cancel
+
+
+class Layer(unittest.TestCase):
+    def __str__(self):
+        return self.id()
+
+    def test_cancel(self):
+        self.assertEqual(cancel({"status": "pending"})["status"], "cancelled")
+
+
+class Contract(Layer):
+    test_cancel = None
+
+    def test_contract(self):
+        self.assertEqual(cancel({"status": "cancelled"}).get("repeat"), "refused", "the contract refuses a repeat")
+
+
+if __name__ == "__main__":
+    unittest.main()
+"""
+
+
+class LateContractFixture(StarFixture):
+    """The contract that contradicts the request is only noticed after the product was written."""
+
+    regression = "test ! -f tests/layer_check.py || python3 tests/layer_check.py -v"
+    answers = {
+        **StarFixture.answers,
+        "requirements_revision_gate": ("approve", {"feedback": "Corrected"}),
+        "layer_map_revision_gate": ("approve", {"feedback": "One corrective layer"}),
+        "layer_todo_naming_gate": ("revise_map", {"feedback": "Assign the known failure"}),
+    }
+
+    def __init__(self, test):
+        super().__init__(test)
+        self.plans = self.builds = 0
+
+    def expected(self):
+        return "accepted" if self.plans == 1 else "refused"
+
+    @staticmethod
+    def product(repeat):
+        write(PRODUCT, "def cancel(order):\n"
+              f"    if order['status'] == 'cancelled':\n        return {{**order, 'repeat': '{repeat}'}}\n"
+              "    return {**order, 'status': 'cancelled'}\n")
+
+    @staticmethod
+    def entry(test, file, name, marker):
+        return dict(id=name, scenario=marker, file=file, command=f"python3 {file} -v {test}.{name}",
+                    red_result_line=f"__main__.{test}.{name} ... FAIL",
+                    green_result_line=f"__main__.{test}.{name} ... ok",
+                    expected_red_exit=1, expected_failure_marker=marker)
+
+    def model(self, agent, prompt, context):
+        name = agent.name
+        if name == "slice_acceptance_planner":
+            self.plans += 1
+            result = super().model(agent, prompt, context)
+            path = PLAN / "02-slice-acceptance.json"
+            plan = json.loads(path.read_text())
+            plan["regression_command"] = self.regression
+            plan["acceptance_tests"].append(self.entry("Acceptance", "tests/acceptance.py", "test_repeat",
+                                                       f"repeat should be {self.expected()}"))
+            if self.plans > 1:
+                self.test.assertIn("- R1: ", prompt)
+                self.test.assertIn("### Re-approval after a human ruling", prompt)
+                plan["protected_files"].append(LAYER_TEST)
+                plan["reapproval"] = dict(
+                    ruling="R1", regression_command="python3 tests/layer_check.py -v Layer",
+                    known_failures=[self.entry("Contract", LAYER_TEST, "test_contract", "the contract refuses a repeat")])
+            else:
+                self.test.assertNotIn("### Re-approval after a human ruling", prompt)
+            path.write_text(json.dumps(plan))
+            return result
+        if name == "slice_acceptance_builder":
+            result = super().model(agent, prompt, context)
+            write("tests/acceptance.py", LATE_ACCEPTANCE.replace("REPEAT", self.expected()))
+            return result
+        if name == "implementor":
+            self.steps.append(name)
+            self.implementor_calls += 1
+            fields = dict(selected_layer="L10", files_modified=[PRODUCT], checkpoint_required=False, checkpoint_summary="")
+            if self.implementor_calls == 1:
+                self.product("accepted")
+                return contract(outcome="incoherence", reason="The contract test refuses a repeat", incoherence={
+                    "claim": "a repeat is accepted", "source": "tests/acceptance.py",
+                    "conflicts_with": "tests/layer_check.py: a repeat is refused"}, summary="Stopped", **fields)
+            self.product("refused")
+            return contract(summary="Repeat refused", **fields)
+        if name == "hub":
+            self.steps.append(name)
+            return dict(next="requirements", reason="The contract test wins.", alternatives=[], confidence="high",
+                        brief="tests/layer_check.py rules: a repeat is refused. Correct requirements and acceptance.")
+        if name == "requirements_reviser":
+            self.steps.append(name)
+            return contract(artifact_path=str(PLAN / "00-requirements.md"), task_slug="smoke", blocker_count=0,
+                            summary="A repeat is refused")
+        if name == "layer_map_reviser":
+            self.steps.append(name)
+            self.test.assertIn("If that file has `reapproval`", prompt)
+            # The first revision forgets to say which layer fixes the known failure.
+            if self.steps.count(name) > 1:
+                self.test.assertIn("no '## Known Failures' section", prompt)
+                write(LAYER_MAP, LAYER_MAP.read_text() + "\n## Known Failures\n\n| Test | Layer ID |\n| --- | --- |\n| `test_contract` | `L10` |\n")
+            return contract(artifact_path=str(LAYER_MAP), layer_count=1, recommended_next_layer="L10",
+                            summary="One corrective layer")
+        if name == "layer_todo_reviser":
+            self.steps.append(name)
+            return contract(artifact_path=str(TODO), selected_layer="L10", test_ownership="human-written",
+                            red_gate_state="blocked", ready_for_implementation=False, summary="Repeat is refused")
+        return super().model(agent, prompt, context)
+
+    async def human(self, prompt):
+        if prompt.name == "confirm_gate":
+            self.steps.append(prompt.name)
+            choice = next(choice for choice in prompt.choices if choice.label == "Accept: requirements")
+            return GateResponse(choice.value, choice.label, {}, prompt.prompt_id)
+        if prompt.name == "slice_acceptance_validation_gate" and self.plans > 1:
+            self.steps.append(prompt.name)
+            self.test.assertIn("'repeat': 'accepted'", Path(PRODUCT).read_text())
+            for text in ("Re-approval under ruling R1", "known regression failures: test_contract", "already green: test_cancel",
+                         "Claimed cause: the contract refuses a repeat", "Actual failure:"):
+                self.test.assertIn(text, prompt.prompt)
+            choice = next(choice for choice in prompt.choices if choice.value == "approve")
+            return GateResponse("approve", choice.label, {}, prompt.prompt_id)
+        response = await super().human(prompt)
+        if prompt.name == "layer_todo_gate":
+            write(LAYER_TEST, LATE_LAYER_CHECK)
+        return response
+
+
 def ledger_events(path=PLAN / "star-state.json"):
     ledger = star_ledger.Ledger.load(path)
     return ledger, [event["type"] for event in ledger.events]
@@ -362,6 +529,19 @@ class ConductorStarIntegration(unittest.TestCase):
             reenter = [e for e in ledger.events if e["type"] == "spoke_entered" and e["data"]["spoke"] == "layer-todo"][-1]
             self.assertEqual(reenter["data"]["entry"], "layer_todo_reviser")
             self.assertEqual(reenter["data"]["proposer"], "human")
+
+    def test_contract_noticed_after_implementation_is_corrected_and_delivered(self):
+        """Late-contract benchmark: approving the corrected contract needed the product change it had to precede."""
+        with tempfile.TemporaryDirectory() as directory, working_directory(Path(directory)):
+            fixture = LateContractFixture(self)
+            result = asyncio.run(fixture.run(fixture.setup()))
+            self.assertEqual(result["status"], "complete", fixture.steps)
+            self.assertEqual((fixture.plans, fixture.implementor_calls, fixture.steps.count("hub")), (2, 2, 1))
+            self.assertEqual(fixture.steps.count("layer_map_reviser"), 2)
+            self.assertIn("'repeat': 'refused'", Path(PRODUCT).read_text())
+            ledger, _ = ledger_events()
+            self.assertEqual([r["id"] for r in ledger.snapshot["rulings"]], ["R1"])
+            self.assertEqual(ledger.snapshot["layers"]["closed"], ["L10"])
 
     def test_unattended_confirmation_stops_with_needs_human(self):
         with tempfile.TemporaryDirectory() as directory, working_directory(Path(directory)):

@@ -34,6 +34,7 @@ from typing import Any  # noqa: E402
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
+import layer_matrix  # noqa: E402
 import star_guard  # noqa: E402
 import star_ledger  # noqa: E402
 from star_table import Catalog, Facts, Table, canonical_digest  # noqa: E402
@@ -516,6 +517,15 @@ class StarStep:
                 return result
             layer = str(router["selected_layer"])
             layers = self.snap["layers"]
+            try:
+                first = layer_matrix.known_failures_layer(Path(str(router.get("artifact_path") or "")))
+                problem = f"select {first}, not {layer}" if first and first != layer and first not in layers["closed"] else ""
+            except (OSError, ValueError) as error:
+                problem = str(error)
+            if problem:
+                # The human picks again; no hub call and no escalation is needed.
+                result.update(outcome="blocked", reason=f"known failures first: {problem}", gate="layer_selection_gate")
+                return result
             layers["current"] = layer
             if layer not in layers["selected"]:
                 layers["selected"].append(layer)
@@ -901,7 +911,8 @@ class StarStep:
                 veto = proposal["veto"]
                 lines.append(f"Guard veto {veto['rule']}: {veto['message']} Missing: {', '.join(veto.get('missing') or []) or '—'}. Choose again.")
             else:
-                choices[f"Accept: {target}"] = {"action": "enter", "target": target, "brief": proposal.get("brief", "")}
+                choices[f"Accept: {target}"] = {"action": "enter", "target": target, "brief": proposal.get("brief", ""),
+                                                "accepts_brief": True}
         for alternative in proposal.get("alternatives") or []:
             name = str(alternative.get("next"))
             if name in self.catalog and name != target and star_guard.legal(name, self.snap, self.catalog, self.environment):
@@ -984,6 +995,8 @@ class StarStep:
             proposal.update(target=target, veto=veto.as_dict())
             return self.confirm(proposal)
         self.event("jump_confirmed", target=target, label=shorten(answer, 200))
+        if choice.get("accepts_brief"):
+            self.record_accepted_brief(target, choice.get("brief", ""))
         return self.enter(target, proposer="human", brief=choice.get("brief", ""))
 
     # -- spoke return --------------------------------------------------------
@@ -1047,6 +1060,13 @@ class StarStep:
         rulings.append(ruling)
         self.event("ruling_recorded", id=ruling["id"], files=files, incoherences=ruling["incoherences"],
                    text=shorten(text, 400))
+
+    def record_accepted_brief(self, target: str, brief: str) -> None:
+        """Accepting a brief that reopens an approved contract is a ruling, as if the human had written it."""
+        ruled = {i for r in self.snap.setdefault("rulings", []) for i in r["incoherences"]}
+        unruled = [i for i in self.snap["incoherences"] if i.get("status") == "open" and i["id"] not in ruled]
+        if unruled and self.catalog.phase_index(target) < self.catalog.phases.index("layer"):
+            self.record_ruling(shorten(brief.strip(), 600))
 
     def matching_ruling(self, incoherence: dict[str, Any]) -> dict[str, Any] | None:
         files = conflict_files(incoherence)

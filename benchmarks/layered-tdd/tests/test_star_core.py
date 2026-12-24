@@ -328,6 +328,27 @@ class StarStepTests(unittest.TestCase):
         self.assertEqual(result["hub_input"]["human_rulings"][0]["text"], self.RULING)
         self.assertIn("ruling_recorded", [e["type"] for e in step.ledger.events])
 
+    def accept(self, target, **extra):
+        step = self.make(self.layer_snapshot(), ["confirm_gate"],
+                         {"confirm_gate": {"answers": {"decision": f"Accept: {target}"}}})
+        step.set_objective("Cancel orders", "input")
+        step.snap["incoherences"] = [{"id": "INC1", "status": "open", "spoke": "implement", **self.GRILLER_CONFLICT}]
+        step.confirm({"target": target, "reason": "r", "confidence": "high", "brief": "The contract test wins: 409."})
+        step.snap.update(extra)
+        self.assertEqual(step.dispatch()["next"], CATALOG.spokes[target]["entry"])
+        return step.snap["rulings"]
+
+    def test_accepting_a_brief_that_reopens_the_contract_is_a_ruling(self):
+        rulings = self.accept("requirements")
+        self.assertEqual([(r["id"], r["text"]) for r in rulings], [("R1", "The contract test wins: 409.")])
+
+    def test_accepting_a_brief_does_not_repeat_a_ruling(self):
+        given = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": ["INC1"]}]
+        self.assertEqual(self.accept("requirements", rulings=given), given)
+
+    def test_accepting_a_brief_inside_the_layer_is_not_a_ruling(self):
+        self.assertEqual(self.accept("layer-todo"), [])
+
     def test_free_text_without_an_open_incoherence_is_not_a_ruling(self):
         step = self.make(self.layer_snapshot(), ["confirm_gate"], {"confirm_gate": {"answers": {"decision": "go back"}}})
         step.snap["pending"] = {"kind": "proposal", "text": "", "choices": {"Stop the run": {"action": "stop"}}}
@@ -499,6 +520,40 @@ class StarStepTests(unittest.TestCase):
             self.assertEqual(step.snap["escalations"]["used"], 0)
             events = [e for e in step.ledger.events if e["type"] == "context_failure_to_gate"]
             self.assertEqual(events[0]["data"]["gate"], "layer_context_failure_gate")
+
+    def select(self, layer, closed=()):
+        """Select a layer when the re-approved plan has a known failure that L30 must fix."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        plan = Path(directory.name)
+        (plan / "02-slice-acceptance.json").write_text(json.dumps(
+            {"reapproval": {"ruling": "R1", "known_failures": [{"id": "TestA"}]}}))
+        (plan / "01-layer-map.md").write_text(
+            "## Layer Matrix\n\n| Layer ID | Todo file |\n| --- | --- |\n| `L10` | `layers/L10.md` |\n| `L30` | `layers/L30.md` |\n"
+            "\n## Known Failures\n\n| Test | Layer ID |\n| --- | --- |\n| `TestA` | `L30` |\n")
+        snap = snapshot(acceptance__approved=(True, "acceptance-build"))
+        snap["layers"] = {"current": None, "selected": list(closed), "closed": list(closed)}
+        phase, sub = CATALOG.position("layer-select")
+        snap["cursor"] = {"spoke": "layer-select", "phase": phase, "sub": sub, "layer": None}
+        snap["entered"] = {"spoke": "layer-select", "brief": ""}
+        step = self.make(snap, ["star_step", "layer_selection_gate", "layer_selection_recorder", "selected_layer_router"], {
+            "layer_selection_gate": {"selected": "selected", "additional_input": {"selected_layer": layer}},
+            "selected_layer_router": {"exit_code": 0, "artifact_path": str(plan / "01-layer-map.md"),
+                                      "selected_layer": layer, "todo_path": str(plan / f"layers/{layer}.md"), "work_kind": "behavior"}})
+        return step, step.dispatch()
+
+    def test_the_known_failures_layer_must_be_selected_first(self):
+        step, result = self.select("L10")
+        self.assertEqual(result["next"], "layer_selection_gate")
+        self.assertIn("known failures first: select L30", result["reason"])
+        self.assertEqual(step.snap["escalations"]["used"], 0)
+        self.assertEqual(step.snap["layers"]["selected"], [])
+
+    def test_the_known_failures_layer_and_later_layers_can_be_selected(self):
+        for layer, closed in (("L30", ()), ("L10", ("L30",))):
+            step, result = self.select(layer, closed)
+            self.assertNotEqual(result["next"], "layer_selection_gate", layer)
+            self.assertEqual(step.snap["layers"]["current"], layer)
 
     def test_failed_todo_naming_goes_to_its_gate_not_the_hub(self):
         snap = snapshot(acceptance__approved=(True, "acceptance-build"))

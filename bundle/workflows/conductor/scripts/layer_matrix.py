@@ -6,12 +6,12 @@ Agents write the todo content; this module owns the file name.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 LAYER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-HEADING = re.compile(r"(?m)^##\s+Layer Matrix\s*$")
 
 
 @dataclass
@@ -45,12 +45,12 @@ def key(header: str) -> str:
     return re.sub(r"[^a-z]", "", header.lower())
 
 
-def matrix(text: str) -> tuple[list[str], int, list[Row]]:
-    """Return the lines, the todo column index and the rows of the first matrix table."""
+def section_table(text: str, name: str) -> tuple[list[str], list[int]]:
+    """Return the lines and the line numbers of the first table in section ``name``."""
     lines = text.splitlines()
-    match = HEADING.search(text)
+    match = re.search(rf"(?m)^##\s+{re.escape(name)}\s*$", text)
     if not match:
-        raise ValueError("layer map has no '## Layer Matrix' section")
+        raise ValueError(f"layer map has no '## {name}' section")
     start = text[: match.end()].count("\n") + 1
     table: list[int] = []
     for index in range(start, len(lines)):
@@ -60,7 +60,13 @@ def matrix(text: str) -> tuple[list[str], int, list[Row]]:
         elif table or stripped.startswith("#"):
             break
     if len(table) < 2:
-        raise ValueError("the Layer Matrix section has no table")
+        raise ValueError(f"the {name} section has no table")
+    return lines, table
+
+
+def matrix(text: str) -> tuple[list[str], int, list[Row]]:
+    """Return the lines, the todo column index and the rows of the first matrix table."""
+    lines, table = section_table(text, "Layer Matrix")
     headers = [key(cell) for cell in split_row(lines[table[0]])]
     if "layerid" not in headers or "todofile" not in headers:
         raise ValueError("the Layer Matrix table needs 'Layer ID' and 'Todo file' columns")
@@ -166,6 +172,43 @@ def normalize(layer_map: Path) -> dict[str, object]:
         "summary": (f"Renamed {len(renamed)} layer todo(s) to layers/<layer id>.md."
                     if renamed else "Every layer todo already uses layers/<layer id>.md."),
     }
+
+
+def known_failures_layer(layer_map: Path) -> str:
+    """Return the one layer that must fix every known failure of a re-approved plan, or ''.
+
+    Each layer ends with the full regression green, so splitting the known
+    failures over layers, or running another layer first, can never close.
+    """
+    try:
+        plan = json.loads((layer_map.parent / "02-slice-acceptance.json").read_text(encoding="utf-8"))
+        known = {failure["id"] for failure in plan["reapproval"]["known_failures"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""  # No re-approval; slice-acceptance.py validates the plan itself.
+    if not known:
+        return ""
+    text = layer_map.read_text(encoding="utf-8")
+    lines, table = section_table(text, "Known Failures")
+    headers = [key(cell) for cell in split_row(lines[table[0]])]
+    if "test" not in headers or "layerid" not in headers:
+        raise ValueError("the Known Failures table needs 'Test' and 'Layer ID' columns")
+    owners: dict[str, set[str]] = {}
+    for index in table[2:]:
+        cells = split_row(lines[index])
+        if len(cells) < len(headers):
+            raise ValueError(f"Known Failures row has too few cells: {lines[index].strip()}")
+        owners.setdefault(clean(cells[headers.index("test")]), set()).add(clean(cells[headers.index("layerid")]))
+    if missing := sorted(known - set(owners)):
+        raise ValueError("known failures not assigned to a layer: " + ", ".join(missing))
+    if extra := sorted(set(owners) - known):
+        raise ValueError("not known failures of the approved plan: " + ", ".join(extra))
+    layers = sorted(set().union(*owners.values()))
+    if unknown := sorted(set(layers) - {row.layer_id for row in matrix(text)[2]}):
+        raise ValueError("Known Failures names layers that are not in the Layer Matrix: " + ", ".join(unknown))
+    if len(layers) > 1:
+        raise ValueError("one layer must fix every known failure, because each layer ends with the full "
+                         "regression green; the map splits them over " + ", ".join(layers))
+    return layers[0]
 
 
 def todo_from_matrix(layer_map: Path, layer_id: str) -> Path | None:
