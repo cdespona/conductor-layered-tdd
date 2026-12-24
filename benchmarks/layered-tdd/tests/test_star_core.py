@@ -328,6 +328,27 @@ class StarStepTests(unittest.TestCase):
         self.assertEqual(result["hub_input"]["human_rulings"][0]["text"], self.RULING)
         self.assertIn("ruling_recorded", [e["type"] for e in step.ledger.events])
 
+    def accept(self, target, **extra):
+        step = self.make(self.layer_snapshot(), ["confirm_gate"],
+                         {"confirm_gate": {"answers": {"decision": f"Accept: {target}"}}})
+        step.set_objective("Cancel orders", "input")
+        step.snap["incoherences"] = [{"id": "INC1", "status": "open", "spoke": "implement", **self.GRILLER_CONFLICT}]
+        step.confirm({"target": target, "reason": "r", "confidence": "high", "brief": "The contract test wins: 409."})
+        step.snap.update(extra)
+        self.assertEqual(step.dispatch()["next"], CATALOG.spokes[target]["entry"])
+        return step.snap["rulings"]
+
+    def test_accepting_a_brief_that_reopens_the_contract_is_a_ruling(self):
+        rulings = self.accept("requirements")
+        self.assertEqual([(r["id"], r["text"]) for r in rulings], [("R1", "The contract test wins: 409.")])
+
+    def test_accepting_a_brief_does_not_repeat_a_ruling(self):
+        given = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": ["INC1"]}]
+        self.assertEqual(self.accept("requirements", rulings=given), given)
+
+    def test_accepting_a_brief_inside_the_layer_is_not_a_ruling(self):
+        self.assertEqual(self.accept("layer-todo"), [])
+
     def test_free_text_without_an_open_incoherence_is_not_a_ruling(self):
         step = self.make(self.layer_snapshot(), ["confirm_gate"], {"confirm_gate": {"answers": {"decision": "go back"}}})
         step.snap["pending"] = {"kind": "proposal", "text": "", "choices": {"Stop the run": {"action": "stop"}}}

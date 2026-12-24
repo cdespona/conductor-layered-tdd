@@ -29,7 +29,7 @@ workflow:
     - "This workflow is self-contained. Use the installed workflow prompts and any repo-local Conductor skills under `.github/skills/conductor-*/`; do not require LTDD documentation files to exist in the target repository."
     - "Before code-changing agent work, check whether a relevant `.github/skills/conductor-<skill>/SKILL.md` exists and follow it when applicable. A bounded context field that explicitly lists matching skill paths satisfies the existence check; do not search again when that list is present."
     - "If the Copilot CLI caveman skill is available, use caveman for planning notes, checkpoints, summaries, and human gate text. Keep artifact schemas, commands, paths, errors, and verification results exact and readable."
-    - "For standard slices, the human-approved 02-slice-acceptance.json is the outer behavior contract. Its scenario and protected_files (tests, DSL, drivers, fixtures, approved persistence representations) remain read-only during layers. Report an incoherence instead of changing them. Layer regression excludes only the named pending outer AT; every other failure remains blocking and final slice acceptance must be green."
+    - "For standard slices, the human-approved 02-slice-acceptance.json is the outer behavior contract. Its scenario and protected_files (tests, DSL, drivers, fixtures, approved persistence representations) remain read-only during layers. Report an incoherence instead of changing them. Layer regression excludes only the named pending outer AT; every other failure remains blocking and final slice acceptance must be green. Only the human re-approval of a contract corrected by a ruling may name known regression failures, and the next layer must turn them green."
     - "When graphify-out/graph.json exists, use Graphify only for bounded repository-navigation questions before opening returned source locations. Do not rebuild or update the graph from an agent prompt."
   limits:
     max_iterations: 500
@@ -1250,6 +1250,8 @@ agents:
       exact permitted support files.
       Resolve every modeling/architectural question before approval. Approve
       preservation mode only for work that introduces no observable behavior.
+      If the plan declares `reapproval`, check that your ruling really explains
+      each known failure: a real bug must not be listed there.
       Plan: `{{ slice_acceptance_planner.output.artifact_path }}`
       Summary: {{ slice_acceptance_planner.output.summary }}
     options:
@@ -1340,6 +1342,9 @@ agents:
       product behavior. Check that each test covers its approved scenario.
       Compilation errors, missing drivers, fabricated outcomes or environment
       failures are blockers. Validate the real boundary and setup semantics.
+      In a re-approval the summary names the regression failures your ruling
+      explains and the acceptance tests that are already green. Reject it if any
+      of those failures has another cause.
       Plan: `{{ slice_acceptance_planner.output.artifact_path }}`
       Changed files: {{ slice_acceptance_verify.output.changed_files }}
       Full support patch: `{{ slice_acceptance_verify.output.patch_path }}`

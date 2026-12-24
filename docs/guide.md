@@ -100,6 +100,31 @@ through acceptance design and actual validation again.
 
 The layer gate uses the approved regression command: the complete regression suite with only the explicitly pending outer slice acceptance scenarios excluded. Each expected outer acceptance test runs separately. The approved plan maps its ID and protected source file to a scenario, focused command, and exact runner result lines. Every listed test must report the expected behavioral failure twice before layers and pass at final verification. Existing behavior plans without this inventory require design reapproval. Every other failure remains a blocker.
 
+### Re-approval after layers (star workflow)
+
+A human ruling can change the contract after layers already changed the product.
+The corrected contract must then be approved before the product may change again,
+so two rules of the first approval cannot hold. The plan declares `reapproval`
+with the ruling id, and the script accepts exactly this:
+
+| Check | First approval | Re-approval |
+| --- | --- | --- |
+| Regression | Green | May be red only for the named `known_failures`. Each must fail twice for its declared reason; the rest of the regression must be green |
+| Corrected acceptance test | Fails twice | Fails twice |
+| Acceptance test that already passes | Blocked | Accepted if it was approved before and is shown to fail without the feature: earlier evidence when the support is unchanged, otherwise a run on the product as it was before the layers |
+| Regression in layers and final acceptance | Green | Green, no exceptions |
+
+It needs a ruling recorded in `star-state.json` and an earlier approval of the
+same plan. You approve the named failures at the design gate and again with their
+evidence. Check that the ruling explains each one: the script proves that a test
+fails as declared, not why it does.
+
+The first layer after a re-approval must turn all known failures green, because
+each layer ends with the full regression. The earlier product is checked out
+without ignored files, so tests that need them (for example `node_modules`) are
+only accepted when their support is unchanged. The linear workflow records no
+rulings and keeps the first-approval rules.
+
 ```mermaid
 flowchart LR
     A["Approve Gherkin"] --> B["Author or select top-level test"]

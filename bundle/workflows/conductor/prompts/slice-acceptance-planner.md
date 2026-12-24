@@ -65,6 +65,34 @@ Each entry in `acceptance_tests` contains:
 
 For preservation mode, provide `not_applicable_reason` with an explicit justification that no observable behavior changes and existing preservation coverage suffices.
 
+{% for star in [star_step] if star is defined and star.output is defined and star.output.rulings %}
+### Re-approval after a human ruling
+
+Use this only when an earlier version of this plan was approved, layers already
+changed the product, and a human ruling listed under Star return changes the
+contract. Correct the affected scenarios and tests. Then some regression tests
+may fail until a layer changes the product, and some acceptance tests may already
+pass. Declare that in `reapproval`; omit the field in every other case:
+
+| Field | Value |
+| --- | --- |
+| `ruling` | Id of the ruling, for example `R1` |
+| `known_failures` | Every regression test that fails because of the ruling, in the same entry format as `acceptance_tests`; `scenario` states why the ruling causes it; `file` must be in `protected_files`. `[]` when the regression is green |
+| `regression_command` | `regression_command` without exactly the known failures; `""` when there are none |
+
+Run the regression first and name only failures the ruling explains. Any other
+failure is a real problem: report it instead of listing it. Do not weaken or
+exclude the test in the main `regression_command`: layers and the final check use
+it without exceptions.
+
+Keep the ids and focused commands of acceptance tests that were approved before.
+For one that already passes, `expected_failure_marker` and `red_result_line`
+describe its failure on the product as it was before the layers. The script checks
+that: it reuses the earlier evidence if the support files did not change, and
+otherwise runs the test on that earlier product. A new acceptance test must fail
+on the current product.
+{% endfor %}
+
 Keep commands transparent and reviewable. Never blanket-ignore suite failures or
 exclude unrelated tests. If readiness cannot be established without some model or
 persistence support, design that support now for human approval. Tests must be

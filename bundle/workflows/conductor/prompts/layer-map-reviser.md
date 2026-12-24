@@ -45,6 +45,12 @@ approved persistence/model decisions already implemented before layers; assign
 only remaining internal work. Keep its protected files outside writable layer
 boundaries. Corrections require human acceptance reapproval.
 
+If that file has `reapproval`, layers already changed the product. Map only the
+work the ruling still needs, and do not list finished layers that it leaves
+untouched as work to do. Every layer must end with the full regression green, so
+the first layer must turn all `known_failures` green; if that takes several
+boundaries, put them in that one layer and say why. Recommend it as the next layer.
+
 {% for star in [star_step] if star is defined and star.output is defined %}
 ## Star return
 {% if star.output.brief %}Hub brief (priority): {{ star.output.brief }}
