@@ -411,6 +411,11 @@ class LateContractFixture(StarFixture):
         if name == "hub":
             self.steps.append(name)
             if self.steps.count(name) > 1:
+                # The facts the real hub lacked when it sent the run back to requirements.
+                seen = json.loads(prompt.split("```json", 1)[1].split("```", 1)[0])
+                self.test.assertEqual(seen["escalation"]["failing_artifact_owner"], "acceptance-design")
+                self.test.assertIn("'repeat should be accepted' is not in its output", seen["escalation"]["reason"])
+                self.test.assertEqual(seen["human_rulings"][0]["applied_by"], ["requirements", "acceptance-design"])
                 return dict(next="acceptance-design", reason="The declared marker is old.", alternatives=[],
                             confidence="high", brief="Declare today's failure of test_repeat.")
             return dict(next="requirements", reason="The contract test wins.", alternatives=[], confidence="high",
@@ -548,6 +553,7 @@ class ConductorStarIntegration(unittest.TestCase):
             result = asyncio.run(fixture.run(fixture.setup()))
             self.assertEqual(result["status"], "complete", fixture.steps)
             self.assertEqual((fixture.plans, fixture.builds, fixture.implementor_calls, fixture.steps.count("hub")), (3, 2, 2, 2))
+            self.assertEqual(fixture.steps.count("requirements_reviser"), 1)
             self.assertEqual(fixture.steps.count("layer_map_reviser"), 2)
             self.assertIn("'repeat': 'refused'", Path(PRODUCT).read_text())
             ledger, _ = ledger_events()

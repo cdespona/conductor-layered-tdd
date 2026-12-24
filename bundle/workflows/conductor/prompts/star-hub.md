@@ -31,6 +31,14 @@ Hard rules:
   supersede the original request and any artifact that contradicts them. Never
   propose a brief that contradicts a ruling; when a spoke re-raises a ruled
   conflict, send it back with a brief that applies the ruling.
+- A ruling's `applied_by` lists the spokes that finished their artifact after the
+  ruling, with it in view and with human approval. That part is done, even if the
+  ruling's text still asks for it. Do not send the run back to one of them for
+  that ruling, unless the escalation's `reason` names a mistake in its artifact.
+- When a check blocked, act on what `reason` says is wrong, not on an older
+  ruling. `failing_artifact_owner`, when present, is the spoke whose artifact the
+  script found at fault. It is evidence, not a route: propose another spoke if
+  `reason` shows that the cause is elsewhere, and quote the reason in `brief`.
 - To retry the same spoke, propose it again with a `brief` that says what to do
   differently.
 - When the human wrote free text, interpret it literally and say how you

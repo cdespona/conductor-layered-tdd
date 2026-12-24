@@ -521,6 +521,42 @@ class StarStepTests(unittest.TestCase):
             events = [e for e in step.ledger.events if e["type"] == "context_failure_to_gate"]
             self.assertEqual(events[0]["data"]["gate"], "layer_context_failure_gate")
 
+    def acceptance_blocked(self, step_name="slice_acceptance_verify", replan=True):
+        snap = snapshot(requirements__decision=("approve", "requirements"), acceptance__design_decision=("approve", "acceptance-design"))
+        snap["layers"] = {"current": None, "selected": [], "closed": []}
+        phase, sub = CATALOG.position("acceptance-build")
+        snap["cursor"] = {"spoke": "acceptance-build", "phase": phase, "sub": sub, "layer": None}
+        snap["entered"] = {"spoke": "acceptance-build", "brief": ""}
+        step = self.make(snap, ["star_step", "slice_acceptance_prepare", step_name], {
+            step_name: {"proceed": False, "replan": replan, "summary": "expected_failure_marker 'got 404' is not in its output"}})
+        step.set_objective("Cancel orders", "input")
+        return step, step.dispatch()
+
+    def test_the_hub_decides_a_blocked_plan_knowing_its_owner_and_the_reason(self):
+        for name in ("slice_acceptance_prepare", "slice_acceptance_verify"):
+            step, result = self.acceptance_blocked(name)
+            self.assertEqual(result["next"], "hub", name)
+            self.assertEqual(result["hub_input"]["escalation"]["failing_artifact_owner"], "acceptance-design")
+            self.assertIn("got 404", result["hub_input"]["escalation"]["reason"])
+
+    def test_a_block_that_is_not_about_the_plan_names_no_owner(self):
+        step, result = self.acceptance_blocked(replan=False)
+        self.assertEqual(result["next"], "hub")
+        self.assertNotIn("failing_artifact_owner", result["hub_input"]["escalation"])
+
+    def test_the_hub_is_told_which_spokes_already_applied_a_ruling(self):
+        snap = snapshot(requirements__decision=("approve", "requirements"))
+        snap["rulings"] = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": []}]
+        phase, sub = CATALOG.position("requirements")
+        snap["cursor"] = {"spoke": "requirements", "phase": phase, "sub": sub, "layer": None}
+        snap["entered"] = {"spoke": "requirements", "brief": ""}
+        step = self.make(snap, ["star_step", "requirements_reviser", "requirements_revision_gate"], {
+            "requirements_reviser": {"artifact_path": str(Path(tempfile.mkdtemp()) / "00-requirements.md"), "outcome": "done", "reason": ""},
+            "requirements_revision_gate": {"selected": "approve"}})
+        step.set_objective("Cancel orders", "input")
+        step.dispatch()
+        self.assertEqual(step.hub_input()["human_rulings"][0]["applied_by"], ["requirements"])
+
     def select(self, layer, closed=()):
         """Select a layer when the re-approved plan has a known failure that L30 must fix."""
         directory = tempfile.TemporaryDirectory()

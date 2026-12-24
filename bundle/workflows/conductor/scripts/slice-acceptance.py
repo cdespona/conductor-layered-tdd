@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -105,6 +106,18 @@ def read_plan(path):
     return plan
 
 
+DURATION = re.compile(r"\(\d+(?:\.\d+)?\s?m?s\)$")
+
+
+def same_line(line):
+    """A result line without the test's duration, which changes from run to run."""
+    return DURATION.sub("(<duration>)", line.rstrip())
+
+
+def printed_line(expected, log):
+    return same_line(expected) in map(same_line, log.splitlines())
+
+
 def expected_tests(plan):
     tests = plan.get("acceptance_tests")
     if not isinstance(tests, list) or not tests:
@@ -130,7 +143,7 @@ def validate_tests(plan, tests, label):
         commands.add(test["command"])
         if test["command"] == plan["regression_command"]:
             raise ValueError("regression must explicitly exclude pending slice acceptance tests")
-        if (test["red_result_line"] == test["green_result_line"]
+        if (same_line(test["red_result_line"]) == same_line(test["green_result_line"])
                 or any(test["id"] not in test[key] for key in ("red_result_line", "green_result_line"))):
             raise ValueError(f"{label} result lines must identify the test and distinguish red from green")
         code = test.get("expected_red_exit")
@@ -242,7 +255,7 @@ def check(state):
 def matches(result, test, color):
     log = Path(result["evidence_path"]).read_text()
     expected_exit = 0 if color == "green" else test["expected_red_exit"]
-    return (result["exit_code"] == expected_exit and test[color + "_result_line"] in log.splitlines()
+    return (result["exit_code"] == expected_exit and printed_line(test[color + "_result_line"], log)
             and (color == "green" or test["expected_failure_marker"] in log))
 
 
@@ -253,7 +266,7 @@ def mismatch(result, test, color):
     problems = []
     if result["exit_code"] != expected_exit:
         problems.append(f"exit code {result['exit_code']}, expected {expected_exit}")
-    if test[color + "_result_line"] not in log.splitlines():
+    if not printed_line(test[color + "_result_line"], log):
         problems.append(f"{color}_result_line {test[color + '_result_line']!r} is not in its output")
     if color == "red" and test["expected_failure_marker"] not in log:
         problems.append(f"expected_failure_marker {test['expected_failure_marker']!r} is not in its output")
@@ -437,13 +450,14 @@ def execute(action, state_path):
             patch_path = patch_file.name
         earlier = state.get("earlier_approval")
         passed, evidence, summary = run_checks(plan, earlier=earlier)
+        replan = not passed  # The plan does not match reality: a fact for the hub's decision.
         if (diff.current_tree() != after or digest(state["plan_path"]) != state["plan_hash"]
                 or fingerprints(plan) != protected):
-            passed, summary = False, "verification commands changed repository sources or the approved contract"
+            passed, replan, summary = False, False, "verification commands changed repository sources or the approved contract"
         state.update(status="needs-human-validation" if passed else "blocked",
                      changed_files=changed, protected_hashes=protected, evidence=evidence, patch_path=patch_path, verification_tree=after)
         save(state_path, state)
-        return {"proceed": passed, "summary": summary, "changed_files": changed, "patch_path": patch_path, "evidence": evidence,
+        return {"proceed": passed, "replan": replan, "summary": summary, "changed_files": changed, "patch_path": patch_path, "evidence": evidence,
                 "review": review(plan, earlier, evidence, state_path) if passed else ""}
     if action == "approve":
         if state["status"] != "needs-human-validation":
@@ -471,7 +485,9 @@ def main():
     try:
         result = prepare(args.path) if args.action == "prepare" else execute(args.action, args.path)
     except (ValueError, KeyError, OSError, TypeError, SystemExit) as error:
-        result = {"proceed": False, "summary": str(error)}
+        # Prepare refuses the plan itself. Any other refusal, such as an edit outside
+        # the approved scope, is not about the plan: a new plan would hide it.
+        result = {"proceed": False, "replan": args.action == "prepare", "summary": str(error)}
     print(json.dumps(result))
 
 

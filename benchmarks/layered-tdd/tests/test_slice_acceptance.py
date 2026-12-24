@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -319,6 +322,47 @@ class SliceAcceptanceTests(unittest.TestCase):
         Path("order.json").symlink_to("product.py")
         with self.assertRaisesRegex(ValueError, "invalid acceptance file scope"):
             acceptance.execute("verify", self.state_path)
+
+
+class ReplanTests(unittest.TestCase):
+    def test_only_a_refusal_about_the_plan_asks_for_a_new_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for action, error, expected in (("prepare", ValueError("missing field"), True),
+                                            ("verify", ValueError("support boundary violations: product.py"), False),
+                                            ("approve", ValueError("acceptance changed"), False)):
+                output = io.StringIO()
+                with (patch.object(acceptance, "prepare", side_effect=error), patch.object(acceptance, "execute", side_effect=error),
+                      patch.object(sys, "argv", ["x", action, directory]), contextlib.redirect_stdout(output)):
+                    acceptance.main()
+                self.assertIs(json.loads(output.getvalue())["replan"], expected, action)
+
+
+class ResultLineTests(unittest.TestCase):
+    """2026-12-24 star run: correct code was refused because a test took 0.01s instead of 0.00s."""
+
+    TEST = {"id": "TestA", "red_result_line": "--- FAIL: TestA (0.00s)", "green_result_line": "--- PASS: TestA (0.00s)",
+            "expected_red_exit": 1, "expected_failure_marker": "want 409"}
+
+    def matches(self, line, color="green", code=0):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "log"
+            log.write_text(f"want 409\n{line}\n")
+            return acceptance.matches({"exit_code": code, "evidence_path": str(log)}, self.TEST, color)
+
+    def test_the_duration_of_a_test_is_not_part_of_the_evidence(self):
+        for line in ("--- PASS: TestA (0.00s)", "--- PASS: TestA (0.01s)", "--- PASS: TestA (12.3s)"):
+            self.assertTrue(self.matches(line), line)
+        self.assertTrue(self.matches("--- FAIL: TestA (1.02s)", "red", 1))
+
+    def test_everything_else_in_the_line_still_counts(self):
+        for line in ("--- FAIL: TestA (0.00s)", "--- PASS: TestAB (0.00s)", "--- PASS: TestA", "    --- PASS: TestA (0.00s)", "PASS"):
+            self.assertFalse(self.matches(line), line)
+
+    def test_lines_that_differ_only_in_duration_do_not_distinguish_red_from_green(self):
+        test = {**self.TEST, "scenario": "s", "file": "a_test.go", "command": "go test", "red_result_line": "TestA (0.01s)",
+                "green_result_line": "TestA (0.00s)"}
+        with self.assertRaisesRegex(ValueError, "distinguish red from green"):
+            acceptance.validate_tests({"protected_files": ["a_test.go"], "regression_command": "x"}, [test], "acceptance test")
 
 
 class SliceAcceptanceRoutingTests(unittest.TestCase):

@@ -59,7 +59,7 @@ Each entry in `acceptance_tests` contains:
 | `scenario` | Single-line reference or description of the approved business scenario |
 | `file` | Exact test source path, included in `protected_files` |
 | `command` | Unique, focused command selecting this one test with verbose per-test results |
-| `red_result_line` / `green_result_line` | Exact single result lines emitted by the runner for this ID on failure and success; a suite summary, skipped test, or fabricated echo is insufficient |
+| `red_result_line` / `green_result_line` | Exact single result lines emitted by the runner for this ID on failure and success; a suite summary, skipped test, or fabricated echo is insufficient. A final duration such as `(0.00s)` is ignored |
 | `expected_red_exit` | Ordinary failing-test exit code (1..125) |
 | `expected_failure_marker` | Assertion evidence for this scenario's missing behavior; never a setup error |
 

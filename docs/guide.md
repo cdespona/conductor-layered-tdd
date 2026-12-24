@@ -123,7 +123,9 @@ each one: the script proves that a test fails as declared, not why it does.
 If the approved plan has no files to change, the build agent is skipped and the
 script checks the plan directly. When a declared failure does not match, the
 script names the wrong field and what the test printed, and the planner receives
-that message.
+that message. In the star the hub still decides where to go, now knowing which
+spoke owns the artifact at fault and which spokes already applied each ruling.
+Test durations in result lines are ignored.
 
 The first layer after a re-approval must turn all known failures green, because
 each layer ends with the full regression. Scripts enforce this in three places:

@@ -78,6 +78,8 @@ FILE_TOKEN = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z][A-Za-z0-9]{1,5}\b")
 def conflict_files(incoherence: dict[str, Any] | None) -> set[str]:
     text = " ".join(str((incoherence or {}).get(key) or "") for key in ("source", "conflicts_with"))
     return {Path(token).name for token in FILE_TOKEN.findall(text)}
+# Spokes that own an artifact a ruling can correct.
+RULING_OWNERS = {"requirements", "slice-selection", "acceptance-design", "layer-map", "layer-todo"}
 # Deterministic layer todo naming after mapping or revision: a failure goes to
 # its in-spoke gate so the map is revised, never to the hub.
 TODO_NAMING_STEPS = {"layer_todo_names", "layer_map_revision_todo_names"}
@@ -471,7 +473,8 @@ class StarStep:
                 f("acceptance.state_path", prepare["state_path"])
                 f("acceptance.regression_command", prepare.get("regression_command", ""))
             if step in {"slice_acceptance_prepare", "slice_acceptance_verify"}:
-                result.update(outcome="blocked", reason=str(o(step).get("summary", "acceptance step blocked")))
+                result.update(outcome="blocked", reason=str(o(step).get("summary", "acceptance step blocked")),
+                              owner="acceptance-design" if o(step).get("replan") is True else "")
                 return result
             if step == "slice_acceptance_builder":
                 from_agent(step)
@@ -1036,11 +1039,16 @@ class StarStep:
                 return replay
         if outcome != "done":
             return self.escalate("outcome", f"{spoke} returned {outcome}", outcome=outcome, reason=result["reason"],
-                                 incoherence=result["incoherence"])
+                                 incoherence=result["incoherence"],
+                                 **({"failing_artifact_owner": result["owner"]} if result.get("owner") else {}))
         for item in self.snap["incoherences"]:
             if item.get("status") == "open" and item.get("resolve_spoke") == spoke:
                 item["status"] = "resolved"
                 self.event("incoherence_resolved", id=item["id"], spoke=spoke)
+        if spoke in RULING_OWNERS:
+            for ruling in self.snap.setdefault("rulings", []):
+                if spoke not in ruling.setdefault("applied_by", []):
+                    ruling["applied_by"].append(spoke)
         return self.route_after(spoke)
 
     # -- human rulings ----------------------------------------------------------

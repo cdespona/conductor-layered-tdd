@@ -401,7 +401,7 @@ agents:
             'slice_acceptance_design_gate': (slice_acceptance_design_gate.output if slice_acceptance_design_gate is defined else none),
             'slice_acceptance_prepare': (slice_acceptance_prepare.output if slice_acceptance_prepare is defined else none),
             'slice_acceptance_builder': (slice_acceptance_builder.output if slice_acceptance_builder is defined else none),
-            'slice_acceptance_verify': ({'proceed': slice_acceptance_verify.output.proceed | default(none), 'summary': slice_acceptance_verify.output.summary | default(none), 'changed_files': slice_acceptance_verify.output.changed_files | default(none)} if slice_acceptance_verify is defined else none),
+            'slice_acceptance_verify': ({'proceed': slice_acceptance_verify.output.proceed | default(none), 'replan': slice_acceptance_verify.output.replan | default(false), 'summary': slice_acceptance_verify.output.summary | default(none), 'changed_files': slice_acceptance_verify.output.changed_files | default(none)} if slice_acceptance_verify is defined else none),
             'slice_acceptance_validation_gate': (slice_acceptance_validation_gate.output if slice_acceptance_validation_gate is defined else none),
             'slice_acceptance_approve': (slice_acceptance_approve.output if slice_acceptance_approve is defined else none),
             'layer_mapper': (layer_mapper.output if layer_mapper is defined else none),
