@@ -341,6 +341,7 @@ class LateContractFixture(StarFixture):
         **StarFixture.answers,
         "requirements_revision_gate": ("approve", {"feedback": "Corrected"}),
         "layer_map_revision_gate": ("approve", {"feedback": "One corrective layer"}),
+        "layer_todo_naming_gate": ("revise_map", {"feedback": "Assign the known failure"}),
     }
 
     def __init__(self, test):
@@ -410,6 +411,10 @@ class LateContractFixture(StarFixture):
         if name == "layer_map_reviser":
             self.steps.append(name)
             self.test.assertIn("If that file has `reapproval`", prompt)
+            # The first revision forgets to say which layer fixes the known failure.
+            if self.steps.count(name) > 1:
+                self.test.assertIn("no '## Known Failures' section", prompt)
+                write(LAYER_MAP, LAYER_MAP.read_text() + "\n## Known Failures\n\n| Test | Layer ID |\n| --- | --- |\n| `test_contract` | `L10` |\n")
             return contract(artifact_path=str(LAYER_MAP), layer_count=1, recommended_next_layer="L10",
                             summary="One corrective layer")
         if name == "layer_todo_reviser":
@@ -426,7 +431,8 @@ class LateContractFixture(StarFixture):
         if prompt.name == "slice_acceptance_validation_gate" and self.plans > 1:
             self.steps.append(prompt.name)
             self.test.assertIn("'repeat': 'accepted'", Path(PRODUCT).read_text())
-            for text in ("Re-approval under ruling R1", "known regression failures: test_contract", "already green: test_cancel"):
+            for text in ("Re-approval under ruling R1", "known regression failures: test_contract", "already green: test_cancel",
+                         "Claimed cause: the contract refuses a repeat", "Actual failure:"):
                 self.test.assertIn(text, prompt.prompt)
             choice = next(choice for choice in prompt.choices if choice.value == "approve")
             return GateResponse("approve", choice.label, {}, prompt.prompt_id)
@@ -531,6 +537,7 @@ class ConductorStarIntegration(unittest.TestCase):
             result = asyncio.run(fixture.run(fixture.setup()))
             self.assertEqual(result["status"], "complete", fixture.steps)
             self.assertEqual((fixture.plans, fixture.implementor_calls, fixture.steps.count("hub")), (2, 2, 1))
+            self.assertEqual(fixture.steps.count("layer_map_reviser"), 2)
             self.assertIn("'repeat': 'refused'", Path(PRODUCT).read_text())
             ledger, _ = ledger_events()
             self.assertEqual([r["id"] for r in ledger.snapshot["rulings"]], ["R1"])

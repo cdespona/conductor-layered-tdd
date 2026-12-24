@@ -81,7 +81,8 @@ pass. Declare that in `reapproval`; omit the field in every other case:
 | `regression_command` | `regression_command` without exactly the known failures; `""` when there are none |
 
 Run the regression first and name only failures the ruling explains. Any other
-failure is a real problem: report it instead of listing it. Do not weaken or
+failure is a real problem: report it instead of listing it. In `summary`, give
+each known failure and its cause in one line; the human judges them there. Do not weaken or
 exclude the test in the main `regression_command`: layers and the final check use
 it without exceptions.
 

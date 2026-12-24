@@ -192,7 +192,9 @@ def earlier_approval(plan_path, plan):
         if reapproval:
             raise ValueError("reapproval has no earlier approval to build on; use the normal acceptance rules")
         return None
-    return {"tests": found["tests"] if "tests" in found else expected_tests(found["plan"]) if found["plan"]["mode"] == "behavior" else [],
+    ruling = next((r for r in snapshot_.get("rulings", []) if reapproval and r.get("id") == reapproval["ruling"]), {})
+    return {"ruling_text": ruling.get("text", ""),
+            "tests": found["tests"] if "tests" in found else expected_tests(found["plan"]) if found["plan"]["mode"] == "behavior" else [],
             "support": found["support"] if "support" in found else {
                 name: found["protected_hashes"].get(name) for name in found["plan"]["allowed_files"]},
             "protected_hashes": found["protected_hashes"],
@@ -363,6 +365,35 @@ def run_checks(plan, final=False, earlier=None):
     return True, evidence, summary
 
 
+def review(plan, earlier, evidence, state_path):
+    """What the human must judge in a re-approval: ruling, claimed cause and actual failure side by side."""
+    reapproval = plan.get("reapproval")
+    if not reapproval or not earlier:
+        return ""
+    lines = [f"**Re-approval under ruling {reapproval['ruling']}:** {' '.join(earlier['ruling_text'].split())}", ""]
+    failures = known_failures(plan)
+    if failures:
+        lines += ["Does the ruling explain each failure? If one has another cause, do not approve.", ""]
+    for number, failure in enumerate(failures, 1):
+        log = next(e["evidence_path"] for e in evidence if e.get("test_id") == failure["id"])
+        output = Path(log).read_text(errors="replace").splitlines()
+        # Runners may print the compared values on the lines before the declared marker.
+        at = max(i for i, line in enumerate(output) if failure["expected_failure_marker"] in line)
+        actual = [line.replace("`", "'")[:300] for line in output[max(0, at - 5):at + 2]
+                  if line.strip() and not line.startswith("=====")]
+        lines += [f"{number}. **{failure['id']}** (`{failure['file']}`)",
+                  f"    - Claimed cause: {failure['scenario']}",
+                  f"    - Log: `{log}`",
+                  "    - Actual failure:", "", "        ```text", *(f"        {line}" for line in actual), "        ```", ""]
+    proofs = {e["test_id"]: e["red_proof"] for e in evidence if e.get("red_proof")}
+    pending = [t["id"] for t in expected_tests(plan) if t["id"] not in proofs]
+    lines += ["", "Acceptance tests:", ""]
+    lines += [f"- Already passing, {name}: {proof}" for name, proof in proofs.items()]
+    if pending:
+        lines.append("- Still failing until the layers run: " + ", ".join(pending))
+    return "\n".join([*lines, "", f"Full evidence: `{state_path}`"])
+
+
 def execute(action, state_path):
     state = json.loads(state_path.read_text())
     if str(Path.cwd().resolve()) != state["repository_root"]:
@@ -386,14 +417,16 @@ def execute(action, state_path):
         with tempfile.NamedTemporaryFile(prefix="conductor-slice-support-", suffix=".patch", delete=False) as patch_file:
             patch_file.write(patch_bytes)
             patch_path = patch_file.name
-        passed, evidence, summary = run_checks(plan, earlier=state.get("earlier_approval"))
+        earlier = state.get("earlier_approval")
+        passed, evidence, summary = run_checks(plan, earlier=earlier)
         if (diff.current_tree() != after or digest(state["plan_path"]) != state["plan_hash"]
                 or fingerprints(plan) != protected):
             passed, summary = False, "verification commands changed repository sources or the approved contract"
         state.update(status="needs-human-validation" if passed else "blocked",
                      changed_files=changed, protected_hashes=protected, evidence=evidence, patch_path=patch_path, verification_tree=after)
         save(state_path, state)
-        return {"proceed": passed, "summary": summary, "changed_files": changed, "patch_path": patch_path, "evidence": evidence}
+        return {"proceed": passed, "summary": summary, "changed_files": changed, "patch_path": patch_path, "evidence": evidence,
+                "review": review(plan, earlier, evidence, state_path) if passed else ""}
     if action == "approve":
         if state["status"] != "needs-human-validation":
             raise ValueError("support verification must pass before human acceptance approval")

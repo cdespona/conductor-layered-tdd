@@ -34,6 +34,7 @@ from typing import Any  # noqa: E402
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
+import layer_matrix  # noqa: E402
 import star_guard  # noqa: E402
 import star_ledger  # noqa: E402
 from star_table import Catalog, Facts, Table, canonical_digest  # noqa: E402
@@ -516,6 +517,15 @@ class StarStep:
                 return result
             layer = str(router["selected_layer"])
             layers = self.snap["layers"]
+            try:
+                first = layer_matrix.known_failures_layer(Path(str(router.get("artifact_path") or "")))
+                problem = f"select {first}, not {layer}" if first and first != layer and first not in layers["closed"] else ""
+            except (OSError, ValueError) as error:
+                problem = str(error)
+            if problem:
+                # The human picks again; no hub call and no escalation is needed.
+                result.update(outcome="blocked", reason=f"known failures first: {problem}", gate="layer_selection_gate")
+                return result
             layers["current"] = layer
             if layer not in layers["selected"]:
                 layers["selected"].append(layer)

@@ -119,6 +119,10 @@ work the ruling still needs, and do not list finished layers that it leaves
 untouched as work to do. Every layer must end with the full regression green, so
 the first layer must turn all `known_failures` green; if that takes several
 boundaries, put them in that one layer and say why. Recommend it as the next layer.
+Add `## Known Failures` to the map: a table with columns `Test` and `Layer ID`,
+one row for each id in `known_failures`, all with that same layer. A script
+rejects the map otherwise, and no other layer can be selected before it closes.
+Keep the section in later revisions while the plan has `reapproval`.
 
 {% for star in [star_step] if star is defined and star.output is defined %}
 ## Star return

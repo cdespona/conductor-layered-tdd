@@ -116,11 +116,21 @@ with the ruling id, and the script accepts exactly this:
 
 It needs a ruling recorded in `star-state.json` and an earlier approval of the
 same plan. You approve the named failures at the design gate and again with their
-evidence. Check that the ruling explains each one: the script proves that a test
-fails as declared, not why it does.
+evidence. The second gate shows the ruling and, for each failure, the claimed
+cause next to the output of the failing test. Check that the ruling explains
+each one: the script proves that a test fails as declared, not why it does.
 
 The first layer after a re-approval must turn all known failures green, because
-each layer ends with the full regression. The earlier product is checked out
+each layer ends with the full regression. Scripts enforce this in three places:
+
+| When | Rule |
+| --- | --- |
+| Before the map gate | `## Known Failures` in the layer map must give every known failure to one mapped layer |
+| Layer selection | That layer must be selected and closed before any other |
+| Layer close | The full regression must be green |
+
+The first two check the plan, not that the layer's work is right; the last one
+proves it. The earlier product is checked out
 without ignored files, so tests that need them (for example `node_modules`) are
 only accepted when their support is unchanged. The linear workflow records no
 rulings and keeps the first-approval rules.

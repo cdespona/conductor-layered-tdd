@@ -129,6 +129,23 @@ class ReapprovalTests(unittest.TestCase):
         self.assertTrue(acceptance.execute("approve", self.state)["proceed"])
         self.assertTrue(acceptance.execute("check", self.state)["proceed"])
 
+    def test_the_gate_review_shows_ruling_cause_and_actual_failure(self):
+        self.late_contract()
+        self.plan["reapproval"]["known_failures"][0]["scenario"] = "The contract test wants what R1 rules"
+        review = self.verify()["review"]
+        for text in ("R1", "A repeat answers 409.", "**test_contract** (`layer.py`)",
+                     "Claimed cause: The contract test wants what R1 rules",
+                     "'200' != '409'", "contract should answer 409",
+                     "test_first: fails on the product as it was before the layers",
+                     "Still failing until the layers run: test_repeat", str(self.state)):
+            self.assertIn(text, review)
+
+    def test_there_is_no_reapproval_review_without_a_reapproval(self):
+        self.assertEqual(self.verify()["review"], "")
+        self.late_contract()
+        self.plan["reapproval"]["known_failures"][0]["expected_failure_marker"] = "something else"
+        self.assertEqual(self.verify()["review"], "")
+
     def test_final_has_no_exceptions(self):
         self.late_contract()
         self.verify()

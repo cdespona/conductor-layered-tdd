@@ -3,7 +3,9 @@
 
 Agents write the todo content but never decide its file name: this step renames
 a todo written under another name and rewrites the Layer Matrix "Todo file"
-column. It fails, before any human gate, when a layer has no todo it can match.
+column. It fails, before any human gate, when a layer has no todo it can match,
+or when the map of a re-approved plan does not give every known regression
+failure to one layer.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ def main() -> None:
         if not args.layer_map.is_file():
             raise ValueError(f"layer map does not exist: {args.layer_map}")
         result = layer_matrix.normalize(args.layer_map)
+        layer_matrix.known_failures_layer(args.layer_map)
     except (ValueError, OSError) as error:
         print(str(error), file=sys.stderr)
         print(json.dumps({"artifact_path": str(args.layer_map), "summary": str(error)}))

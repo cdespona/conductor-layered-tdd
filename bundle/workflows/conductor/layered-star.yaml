@@ -1345,10 +1345,15 @@ agents:
       In a re-approval the summary names the regression failures your ruling
       explains and the acceptance tests that are already green. Reject it if any
       of those failures has another cause.
+
+      {% if slice_acceptance_verify.output.review %}
+      {{ slice_acceptance_verify.output.review }}
+
+      {% endif %}
       Plan: `{{ slice_acceptance_planner.output.artifact_path }}`
       Changed files: {{ slice_acceptance_verify.output.changed_files }}
       Full support patch: `{{ slice_acceptance_verify.output.patch_path }}`
-      Evidence: {{ slice_acceptance_verify.output.evidence }}
+      {% if not slice_acceptance_verify.output.review %}Evidence: {{ slice_acceptance_verify.output.evidence }}{% endif %}
       Summary: {{ slice_acceptance_verify.output.summary }}
     options:
       - label: Validate the built acceptance contract and evidence; start layers.
@@ -1527,8 +1532,9 @@ agents:
     type: human_gate
     prompt: |
       The workflow names every layer todo `layers/<layer id>.md` from the Layer
-      Matrix and could not match a todo to every mapped layer. No layer runs
-      until the map and its todos agree.
+      Matrix. Either it could not match a todo to every mapped layer or, after a
+      re-approval, the map does not give every known failure to one layer. No
+      layer runs until this is fixed.
 
       Layer map artifact: `{{ layer_mapper.output.artifact_path }}`
       Error: {{ star_step.output.reason }}
@@ -1582,6 +1588,11 @@ agents:
     prompt: |
       Choose the next layer to run. Enter the selected layer id in the gate
       field; the workflow records it in the layer map.
+      {% if star_step.output.reason and 'known failures first' in star_step.output.reason %}
+
+      **Not selected** — {{ star_step.output.reason }}. Each layer ends with the
+      full regression green, so the layer that fixes the known failures runs first.
+      {% endif %}
 
       Layer map artifact: `{{ layer_mapper.output.artifact_path }}`
       {% if cleanup_reviewer is defined and cleanup_reviewer.output is defined and cleanup_reviewer.output.recommended_next_layer is defined and cleanup_reviewer.output.recommended_next_layer %}
