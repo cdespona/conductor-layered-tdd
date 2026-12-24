@@ -15,9 +15,11 @@ diagnostic_layer=
 run_kind=full
 run_layers_json='["L10-domain", "L20-service", "L30-http"]'
 claim_eligible=true
+flow=linear
+budget_usd=
 
 usage() {
-  printf '%s\n' "usage: materialize [--variant NAME] [--destination PATH] [--workflow PATH] [--case NAME] [--noisy] [--graphify] [--diagnostic-layer L10-domain]"
+  printf '%s\n' "usage: materialize [--variant NAME] [--destination PATH] [--workflow PATH] [--case NAME] [--noisy] [--graphify] [--diagnostic-layer L10-domain] [--flow linear|star] [--budget-usd N]"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -50,6 +52,14 @@ while [ "$#" -gt 0 ]; do
       diagnostic_layer=$2
       shift 2
       ;;
+    --flow)
+      flow=$2
+      shift 2
+      ;;
+    --budget-usd)
+      budget_usd=$2
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -71,6 +81,14 @@ if [ -n "$diagnostic_layer" ]; then
   run_layers_json='["L10-domain"]'
   claim_eligible=false
 fi
+
+case "$flow" in
+  linear|star) ;;
+  *)
+    printf 'unsupported flow: %s (supported: linear, star)\n' "$flow" >&2
+    exit 2
+    ;;
+esac
 
 case_dir="$benchmark_dir/cases/$case_name"
 if [ ! -f "$case_dir/request.md" ]; then
@@ -97,6 +115,14 @@ mkdir -p "$destination/workflows" "$destination/.benchmark"
 cp -R "$workflow_dir" "$destination/workflows/conductor"
 cp "$case_dir/request.md" "$destination/.benchmark/request.md"
 cp "$case_dir/gates.md" "$destination/.benchmark/gates.md"
+if [ -d "$case_dir/fixture-overlay" ]; then
+  cp -R "$case_dir/fixture-overlay/." "$destination/"
+fi
+if [ -n "$budget_usd" ]; then
+  python3 "$script_dir/set-budget.py" "$budget_usd" \
+    "$destination/workflows/conductor/layered-tdd.yaml" \
+    "$destination/workflows/conductor/layered-star.yaml"
+fi
 
 cat >"$destination/.benchmark/case.json" <<EOF
 {
@@ -107,9 +133,14 @@ cat >"$destination/.benchmark/case.json" <<EOF
   "run_layers": $run_layers_json,
   "claim_eligible": $claim_eligible,
   "test_command": "$test_command",
-  "graphify": $build_graph
+  "graphify": $build_graph,
+  "flow": "$flow",
+  "budget_usd": ${budget_usd:-null}
 }
 EOF
+if [ -f "$case_dir/case.json" ]; then
+  python3 "$script_dir/merge-case-meta.py" "$destination/.benchmark/case.json" "$case_dir/case.json"
+fi
 
 (
   cd "$destination"
@@ -143,6 +174,7 @@ fi
 
 printf 'BENCHMARK_PROJECT_DIR=%s\n' "$destination"
 printf 'BENCHMARK_VARIANT=%s\n' "$variant"
+printf 'BENCHMARK_FLOW=%s\n' "$flow"
 printf 'BENCHMARK_RUN_KIND=%s\n' "$run_kind"
 printf 'BENCHMARK_RUN_LAYERS=%s\n' "$run_layers_json"
 printf 'BENCHMARK_CLAIM_ELIGIBLE=%s\n' "$claim_eligible"
