@@ -106,6 +106,7 @@ def read_plan(path):
     return plan
 
 
+FINAL_REPEATS = 2
 DURATION = re.compile(r"\(\d+(?:\.\d+)?\s?m?s\)$")
 
 
@@ -280,6 +281,18 @@ def run_test(test, kind="slice-acceptance", command=None):
     return result
 
 
+def repeat_failure(test, evidence):
+    """Repeat a failed final test. The check stays blocked; this only tells a constant failure from an unstable one."""
+    passed = 0
+    for _ in range(FINAL_REPEATS):
+        result = run_test(test)
+        evidence.append(result)
+        passed += matches(result, test, "green")
+    if passed:
+        return f" Repeated on the same code: passed {passed} of {FINAL_REPEATS}, so its result is unstable."
+    return f" Repeated on the same code: failed {FINAL_REPEATS} of {FINAL_REPEATS}."
+
+
 def unnamed_failures(result, failures):
     """Failures the runner reports beyond the known ones, when its output can be parsed."""
     names = result.get("failed_test_names") or []
@@ -384,8 +397,10 @@ def run_checks(plan, final=False, earlier=None):
                     already_green.append(f"{test['id']} ({proof})")
                     break
                 phase = "green" if final else "behavioral red"
-                return False, evidence, (f"acceptance test {test['id']} did not produce the approved {phase} evidence"
-                                         + mismatch(result, test, color))
+                blocked = f"acceptance test {test['id']} did not produce the approved {phase} evidence"
+                if final:
+                    blocked += f".{repeat_failure(test, evidence)} First failure"
+                return False, evidence, blocked + mismatch(result, test, color)
         if already_green:
             notes.append("already green: " + ", ".join(already_green))
     if final:

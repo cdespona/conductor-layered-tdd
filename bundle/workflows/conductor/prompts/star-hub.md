@@ -49,6 +49,11 @@ Hard rules:
   did. It passed (exit code 0 or a PASS line): the plan must declare it already
   green, never make it fail. It failed with another message: the plan must declare
   that failure. `reason` does not show it: ask the spoke to run the test first.
+- When the final check fails, `reason` says how the test behaved when repeated on
+  the same code. A constant failure is a real one: act on its message. An unstable
+  result does not show a product error by itself: running `final` again undoes
+  nothing. If `hub_decisions` shows that it already came back unstable, look for
+  the cause of the instability or use `ask_human` instead of retrying again.
 - When two spokes would solve the problem, prefer the one that undoes less.
 - `human_notes` are earlier instructions of the human. Respect them, but they do
   not change an approved contract; only `human_rulings` do.

@@ -90,6 +90,44 @@ class SliceAcceptanceTests(unittest.TestCase):
         Path("product.py").write_text("print('cancelled')\n")
         self.assertTrue(acceptance.execute("final", self.state_path)["proceed"])
 
+    def final_with_failures_on(self, *failing):
+        """Run final with a product that gives a wrong answer on these runs of the test."""
+        self.approve()
+        with tempfile.TemporaryDirectory() as outside:
+            runs = Path(outside) / "runs"
+            Path("product.py").write_text(
+                "from pathlib import Path\n"
+                f"runs = Path({str(runs)!r})\n"
+                "n = int(runs.read_text()) + 1 if runs.exists() else 1\n"
+                "runs.write_text(str(n))\n"
+                f"print('glitch' if n in {failing!r} else 'cancelled')\n")
+            result = acceptance.execute("final", self.state_path)
+            return result, int(runs.read_text())
+
+    def test_a_final_failure_that_repeats_is_reported_as_constant(self):
+        result, runs = self.final_with_failures_on(1, 2, 3)
+        self.assertFalse(result["proceed"])
+        self.assertEqual(runs, 3)
+        self.assertIn("Repeated on the same code: failed 2 of 2", result["summary"])
+        self.assertNotIn("unstable", result["summary"])
+
+    def test_an_unstable_final_failure_stays_blocked_and_says_so(self):
+        for failing, passed in (((1,), 2), ((1, 2), 1)):
+            with self.subTest(failing=failing):
+                result, runs = self.final_with_failures_on(*failing)
+                self.assertFalse(result["proceed"])
+                self.assertEqual(runs, 3)
+                self.assertIn(f"passed {passed} of 2, so its result is unstable", result["summary"])
+                self.assertIn("glitch", result["summary"])  # The original failure is still shown.
+                Path("product.py").write_text("print('pending')\n")
+                for name in ("at.py", "order.json"):
+                    Path(name).unlink()
+
+    def test_a_green_final_runs_each_test_once(self):
+        result, runs = self.final_with_failures_on()
+        self.assertTrue(result["proceed"])
+        self.assertEqual(runs, 1)
+
     def test_human_validation_cannot_precede_support_verification(self):
         self.prepare()
         with self.assertRaisesRegex(ValueError, "verification must pass"):
