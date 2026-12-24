@@ -59,7 +59,7 @@ Each entry in `acceptance_tests` contains:
 | `scenario` | Single-line reference or description of the approved business scenario |
 | `file` | Exact test source path, included in `protected_files` |
 | `command` | Unique, focused command selecting this one test with verbose per-test results |
-| `red_result_line` / `green_result_line` | Exact single result lines emitted by the runner for this ID on failure and success; a suite summary, skipped test, or fabricated echo is insufficient |
+| `red_result_line` / `green_result_line` | Exact single result lines emitted by the runner for this ID on failure and success; a suite summary, skipped test, or fabricated echo is insufficient. A final duration such as `(0.00s)` is ignored |
 | `expected_red_exit` | Ordinary failing-test exit code (1..125) |
 | `expected_failure_marker` | Assertion evidence for this scenario's missing behavior; never a setup error |
 
@@ -92,6 +92,12 @@ describe its failure on the product as it was before the layers. The script chec
 that: it reuses the earlier evidence if the support files did not change, and
 otherwise runs the test on that earlier product. A new acceptance test must fail
 on the current product.
+
+A test that you correct, or that still fails, fails for another reason than
+before the layers. Do not keep its old `expected_failure_marker`: run it, or read
+its assertion, and declare the failure that the current product gives with the
+corrected test. List only files that still need a change in `allowed_files`; use
+`[]` when the support is already correct, and the build step is skipped.
 {% endfor %}
 
 Keep commands transparent and reviewable. Never blanket-ignore suite failures or

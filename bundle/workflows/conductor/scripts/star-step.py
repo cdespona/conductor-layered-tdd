@@ -78,6 +78,8 @@ FILE_TOKEN = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z][A-Za-z0-9]{1,5}\b")
 def conflict_files(incoherence: dict[str, Any] | None) -> set[str]:
     text = " ".join(str((incoherence or {}).get(key) or "") for key in ("source", "conflicts_with"))
     return {Path(token).name for token in FILE_TOKEN.findall(text)}
+# Spokes that own an artifact a ruling can correct.
+RULING_OWNERS = {"requirements", "slice-selection", "acceptance-design", "layer-map", "layer-todo"}
 # Deterministic layer todo naming after mapping or revision: a failure goes to
 # its in-spoke gate so the map is revised, never to the hub.
 TODO_NAMING_STEPS = {"layer_todo_names", "layer_map_revision_todo_names"}
@@ -201,6 +203,18 @@ def shorten(value: Any, limit: int = 160) -> Any:
 
 def exit_ok(output: dict[str, Any] | None) -> bool:
     return bool(output) and output.get("exit_code") == 0
+
+
+def failure_detail(outputs: dict[str, dict[str, Any]]) -> str:
+    """Failing tests and error lines of the checks that failed, bounded for the hub."""
+    parts = []
+    for name, output in outputs.items():
+        if exit_ok(output):
+            continue
+        tests = ", ".join(map(str, (output.get("failed_test_names") or [])[:10]))
+        excerpt = str(output.get("bounded_excerpt") or "").strip()
+        parts.append(f"{name}:" + (f" failed tests: {tests}." if tests else "") + (f" Output: {excerpt}" if excerpt else ""))
+    return shorten(" ".join(parts), 1500)
 
 
 class Halt(Exception):
@@ -336,12 +350,34 @@ class StarStep:
             self.snap["facts"][key]["stale"] = True
         if names:
             self.event("facts_staled", target=target, facts=names)
+        if target in self.catalog:
+            # The target and every later spoke will produce their artifact again.
+            position = self.catalog.position(target)
+            for ruling in self.snap.get("rulings", []):
+                if ruling.get("applied_by"):
+                    ruling["applied_by"] = [s for s in ruling["applied_by"] if self.catalog.position(s) < position]
         if target in self.catalog and self.catalog.phase_index(target) < self.catalog.phases.index("layer"):
             layers = self.snap["layers"]
             if layers.get("selected") or layers.get("closed"):
                 self.event("layers_reopened", selected=layers.get("selected"), closed=layers.get("closed"))
+            reopened = self.snap.setdefault("reopened_layers", [])
+            reopened.extend(layer for layer in layers.get("closed", []) if layer not in reopened)
             self.snap["layers"] = {"current": None, "selected": [], "closed": []}
         return names
+
+    def going_back(self, legal: list[str]) -> dict[str, dict[str, Any]]:
+        """What entering each legal spoke would undo; spokes that undo nothing are left out."""
+        layers, result = self.snap["layers"], {}
+        for target in legal:
+            cost: dict[str, Any] = {}
+            stale = self.stale_targets(target)
+            if stale:
+                cost["stale_facts"] = len(stale)
+            if layers.get("closed") and self.catalog.phase_index(target) < self.catalog.phases.index("layer"):
+                cost["reopens_layers"] = list(layers["closed"])
+            if cost:
+                result[target] = cost
+        return result
 
     # -- outcome of the spoke that returned --------------------------------
     def gate_decision(self, step: str) -> tuple[str, str]:
@@ -437,7 +473,9 @@ class StarStep:
             if o("fast_implementor").get("needs_normal_path"):
                 result.update(outcome="blocked", reason="fast implementor needs the normal path: " + str(o("fast_implementor").get("summary", "")))
             else:
-                result.update(outcome="blocked", reason="fast change failed its boundary or checks")
+                detail = failure_detail({name: o(name) for name in ("fast_verification_tests", "fast_verification_lint", "fast_verification_security")
+                                         if o(name)})
+                result.update(outcome="blocked", reason=f"fast change failed its boundary ({check.get('boundary_status')}) or checks. {detail}".strip())
             return result
 
         if spoke == "slice-selection":
@@ -471,7 +509,8 @@ class StarStep:
                 f("acceptance.state_path", prepare["state_path"])
                 f("acceptance.regression_command", prepare.get("regression_command", ""))
             if step in {"slice_acceptance_prepare", "slice_acceptance_verify"}:
-                result.update(outcome="blocked", reason=str(o(step).get("summary", "acceptance step blocked")))
+                result.update(outcome="blocked", reason=str(o(step).get("summary", "acceptance step blocked")),
+                              owner="acceptance-design" if o(step).get("replan") is True else "")
                 return result
             if step == "slice_acceptance_builder":
                 from_agent(step)
@@ -631,7 +670,8 @@ class StarStep:
             f("layer.verify_tree", self.environment.tree_hash() if verified else "")
             if not verified:
                 failing = [name for name in checks if not exit_ok(o(name))]
-                result.update(outcome="blocked", reason=f"verification not green: failing={failing} boundary={status}")
+                result.update(outcome="blocked", reason=f"verification not green: failing={failing} boundary={status}. "
+                              f"{failure_detail({name: o(name) for name in failing})}".strip())
             return result
 
         if spoke in {"layer-review", "cleanup-review"}:
@@ -652,6 +692,7 @@ class StarStep:
                 layer = self.facts.current_layer
                 if layer and layer not in self.snap["layers"]["closed"]:
                     self.snap["layers"]["closed"].append(layer)
+                    self.snap["reopened_layers"] = [x for x in self.snap.get("reopened_layers", []) if x != layer]
                     self.event("layer_closed", layer=layer, spoke=spoke)
             f("layer.review_decision", selected, "human")
             return result
@@ -672,7 +713,8 @@ class StarStep:
                 f("layer.cleanup_plan_decision", selected or "approve_cleanup", "human")
                 result["decision"] = selected
                 if not green:
-                    result.update(outcome="blocked", reason="cleanup baseline is not green")
+                    baseline = ("cleanup_baseline_tests", "cleanup_baseline_lint", "cleanup_baseline_security")
+                    result.update(outcome="blocked", reason=f"cleanup baseline is not green. {failure_detail({n: o(n) for n in baseline})}")
                 return result
             from_gate(step, "layer.cleanup_plan_decision")
             return result
@@ -763,6 +805,12 @@ class StarStep:
         spoke = self.catalog.spokes[target]
         entry = spoke.get("reopen_entry") if spoke.get("reopen_entry") and self.visited(target) else spoke["entry"]
         layer = self.facts.current_layer if self.catalog.layer_scoped(target) else None
+        if proposer in {"hub", "human"}:
+            request = self.snap.get("hub_request") or {}
+            decisions = self.snap.setdefault("hub_decisions", [])
+            decisions.append({"after": last.get("spoke"), "problem": shorten(str(request.get("reason") or request.get("human_text") or request.get("detail") or ""), 300),
+                              "entered": target, "by": proposer, "brief": shorten(brief, 300)})
+            del decisions[:-10]
         if proposer != "router":
             for item in self.snap["incoherences"]:
                 if item.get("status") == "open" and not item.get("resolve_spoke"):
@@ -828,21 +876,29 @@ class StarStep:
         stale = sorted(key for key, record in self.snap["facts"].items() if record.get("stale"))
         legal = [name for name in self.catalog.spokes if star_guard.legal(name, self.snap, self.catalog, self.environment)]
         escalations = self.snap["escalations"]
+        rulings = self.snap.setdefault("rulings", [])
         return {
             "objective": self.snap.get("objective", ""),
+            **({"objective_corrected_by": {r["id"]: r["text"] for r in rulings}} if rulings else {}),
             "slice_target": self.snap.get("plan_dir", ""),
             "escalation": self.snap.get("hub_request"),
             "last_spoke": self.snap.get("last", {}),
             "cursor": self.snap.get("cursor"),
             "current_layer": self.facts.current_layer,
+            "layers": {**{k: self.snap["layers"].get(k) for k in ("current", "selected", "closed")},
+                       "reopened": self.snap.get("reopened_layers", [])},
             "facts": facts,
             "stale_facts": stale,
             "open_incoherences": [i for i in self.snap["incoherences"] if i.get("status") == "open"],
-            "human_rulings": self.snap.setdefault("rulings", []),
+            "human_rulings": rulings,
+            "human_notes": self.snap.get("human_notes", []),
+            "hub_decisions": self.snap.get("hub_decisions", []),
             "open_violation": self.snap.get("violation"),
-            "recent_events": [{"type": e["type"], **{k: shorten(v, 200) for k, v in e["data"].items()}} for e in self.ledger.events[-10:]],
+            "recent_events": [{"type": e["type"], **{k: shorten(v, 200) for k, v in e["data"].items()}}
+                              for e in [e for e in self.ledger.events if e["type"] != "fact"][-10:]],
             "catalog": self.catalog.describe(),
             "legal_now": legal,
+            "going_back": self.going_back(legal),
             "escalations_remaining": escalations["max"] - escalations["used"],
         }
 
@@ -1034,20 +1090,40 @@ class StarStep:
             replay = self.replay_ruling(spoke, item)
             if replay is not None:
                 return replay
+        decisions = self.snap.get("hub_decisions") or []
+        if decisions and decisions[-1]["entered"] == spoke and "result" not in decisions[-1]:
+            decisions[-1]["result"] = shorten(f"{outcome}: {result['reason']}".rstrip(": "), 300)
         if outcome != "done":
+            seen = self.times_seen(spoke, result["reason"])
             return self.escalate("outcome", f"{spoke} returned {outcome}", outcome=outcome, reason=result["reason"],
-                                 incoherence=result["incoherence"])
+                                 incoherence=result["incoherence"],
+                                 **({"failing_artifact_owner": result["owner"]} if result.get("owner") else {}),
+                                 **({"times_seen": seen} if seen > 1 else {}))
         for item in self.snap["incoherences"]:
             if item.get("status") == "open" and item.get("resolve_spoke") == spoke:
                 item["status"] = "resolved"
                 self.event("incoherence_resolved", id=item["id"], spoke=spoke)
+        if spoke in RULING_OWNERS:
+            for ruling in self.snap.setdefault("rulings", []):
+                if spoke not in ruling.setdefault("applied_by", []):
+                    ruling["applied_by"].append(spoke)
         return self.route_after(spoke)
+
+    def times_seen(self, spoke: str, reason: str) -> int:
+        """How often this spoke stopped for this reason; numbers such as durations do not make it a new one."""
+        key = f"{spoke}|{self.facts.current_layer or ''}|{canonical_digest(re.sub(r'[0-9]+', '#', reason))}"
+        blocks = self.snap.setdefault("blocks", {})
+        blocks[key] = blocks.get(key, 0) + 1
+        return blocks[key]
 
     # -- human rulings ----------------------------------------------------------
     def record_ruling(self, text: str) -> None:
         """Keep the human's free text as a durable ruling on every open incoherence."""
         open_items = [i for i in self.snap["incoherences"] if i.get("status") == "open"]
-        if not text or not open_items:
+        if not text:
+            return
+        if not open_items:
+            self.record_note(text)
             return
         files = sorted(set().union(*(conflict_files(i) for i in open_items)))
         rulings = self.snap.setdefault("rulings", [])
@@ -1060,6 +1136,16 @@ class StarStep:
         rulings.append(ruling)
         self.event("ruling_recorded", id=ruling["id"], files=files, incoherences=ruling["incoherences"],
                    text=shorten(text, 400))
+
+    def record_note(self, text: str) -> None:
+        """Keep free text given outside a contradiction for the hub. It is not a ruling: a ruling may reopen a contract."""
+        notes = self.snap.setdefault("human_notes", [])
+        known = [*(n["text"] for n in notes), *(r["text"] for r in self.snap.get("rulings", []))]
+        if text in known:
+            return
+        notes.append({"text": text, "after": self.last_spoke(), "layer": self.facts.current_layer})
+        del notes[:-10]
+        self.event("human_note_recorded", text=shorten(text, 400))
 
     def record_accepted_brief(self, target: str, brief: str) -> None:
         """Accepting a brief that reopens an approved contract is a ruling, as if the human had written it."""

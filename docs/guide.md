@@ -98,7 +98,7 @@ through acceptance design and actual validation again.
 
 ## The red-test gate
 
-The layer gate uses the approved regression command: the complete regression suite with only the explicitly pending outer slice acceptance scenarios excluded. Each expected outer acceptance test runs separately. The approved plan maps its ID and protected source file to a scenario, focused command, and exact runner result lines. Every listed test must report the expected behavioral failure twice before layers and pass at final verification. Existing behavior plans without this inventory require design reapproval. Every other failure remains a blocker.
+The layer gate uses the approved regression command: the complete regression suite with only the explicitly pending outer slice acceptance scenarios excluded. Each expected outer acceptance test runs separately. The approved plan maps its ID and protected source file to a scenario, focused command, and exact runner result lines. Every listed test must report the expected behavioral failure twice before layers and pass at final verification. A test that fails at final verification is repeated twice to report whether the failure is constant or unstable; the check stays blocked either way. Existing behavior plans without this inventory require design reapproval. Every other failure remains a blocker.
 
 ### Re-approval after layers (star workflow)
 
@@ -119,6 +119,15 @@ same plan. You approve the named failures at the design gate and again with thei
 evidence. The second gate shows the ruling and, for each failure, the claimed
 cause next to the output of the failing test. Check that the ruling explains
 each one: the script proves that a test fails as declared, not why it does.
+
+If the approved plan has no files to change, the build agent is skipped and the
+script checks the plan directly. When a declared failure does not match, the
+script names the wrong field and what the test printed, and the planner receives
+that message. In the star the hub still decides where to go. It sees
+which spoke owns the artifact at fault, which spokes already applied each ruling,
+its earlier decisions and their results, repeated blocks, finished and reopened
+layers, what going back would undo, failing checks and your earlier instructions.
+Test durations in result lines are ignored.
 
 The first layer after a re-approval must turn all known failures green, because
 each layer ends with the full regression. Scripts enforce this in three places:

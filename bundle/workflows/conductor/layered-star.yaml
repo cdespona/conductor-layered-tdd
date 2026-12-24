@@ -386,9 +386,9 @@ agents:
             'fast_snapshot': (fast_snapshot.output if fast_snapshot is defined else none),
             'fast_implementor': (fast_implementor.output if fast_implementor is defined else none),
             'fast_change_check': ({'changed_files': fast_change_check.output.changed_files | default(none), 'boundary_status': fast_change_check.output.boundary_status | default(none), 'boundary_violations': fast_change_check.output.boundary_violations | default(none), 'exit_code': fast_change_check.output.exit_code | default(none)} if fast_change_check is defined else none),
-            'fast_verification_tests': ({'exit_code': fast_verification_tests.output.exit_code | default(none), 'failed_count': fast_verification_tests.output.failed_count | default(none)} if fast_verification_tests is defined else none),
-            'fast_verification_lint': ({'exit_code': fast_verification_lint.output.exit_code | default(none), 'failed_count': fast_verification_lint.output.failed_count | default(none)} if fast_verification_lint is defined else none),
-            'fast_verification_security': ({'exit_code': fast_verification_security.output.exit_code | default(none), 'failed_count': fast_verification_security.output.failed_count | default(none)} if fast_verification_security is defined else none),
+            'fast_verification_tests': ({'exit_code': fast_verification_tests.output.exit_code | default(none), 'failed_count': fast_verification_tests.output.failed_count | default(none), 'failed_test_names': fast_verification_tests.output.failed_test_names | default([]), 'bounded_excerpt': ((fast_verification_tests.output.bounded_excerpt | default(''))[:1500] if fast_verification_tests.output.exit_code else '')} if fast_verification_tests is defined else none),
+            'fast_verification_lint': ({'exit_code': fast_verification_lint.output.exit_code | default(none), 'failed_count': fast_verification_lint.output.failed_count | default(none), 'failed_test_names': fast_verification_lint.output.failed_test_names | default([]), 'bounded_excerpt': ((fast_verification_lint.output.bounded_excerpt | default(''))[:1500] if fast_verification_lint.output.exit_code else '')} if fast_verification_lint is defined else none),
+            'fast_verification_security': ({'exit_code': fast_verification_security.output.exit_code | default(none), 'failed_count': fast_verification_security.output.failed_count | default(none), 'failed_test_names': fast_verification_security.output.failed_test_names | default([]), 'bounded_excerpt': ((fast_verification_security.output.bounded_excerpt | default(''))[:1500] if fast_verification_security.output.exit_code else '')} if fast_verification_security is defined else none),
             'fast_approval_gate': (fast_approval_gate.output if fast_approval_gate is defined else none),
             'slice_selection_gate': (slice_selection_gate.output if slice_selection_gate is defined else none),
             'slice_selection_reviser': (slice_selection_reviser.output if slice_selection_reviser is defined else none),
@@ -401,7 +401,7 @@ agents:
             'slice_acceptance_design_gate': (slice_acceptance_design_gate.output if slice_acceptance_design_gate is defined else none),
             'slice_acceptance_prepare': (slice_acceptance_prepare.output if slice_acceptance_prepare is defined else none),
             'slice_acceptance_builder': (slice_acceptance_builder.output if slice_acceptance_builder is defined else none),
-            'slice_acceptance_verify': ({'proceed': slice_acceptance_verify.output.proceed | default(none), 'summary': slice_acceptance_verify.output.summary | default(none), 'changed_files': slice_acceptance_verify.output.changed_files | default(none)} if slice_acceptance_verify is defined else none),
+            'slice_acceptance_verify': ({'proceed': slice_acceptance_verify.output.proceed | default(none), 'replan': slice_acceptance_verify.output.replan | default(false), 'summary': slice_acceptance_verify.output.summary | default(none), 'changed_files': slice_acceptance_verify.output.changed_files | default(none)} if slice_acceptance_verify is defined else none),
             'slice_acceptance_validation_gate': (slice_acceptance_validation_gate.output if slice_acceptance_validation_gate is defined else none),
             'slice_acceptance_approve': (slice_acceptance_approve.output if slice_acceptance_approve is defined else none),
             'layer_mapper': (layer_mapper.output if layer_mapper is defined else none),
@@ -432,9 +432,9 @@ agents:
             'implementation_context': ({'todo_path': implementation_context.output.todo_path | default(none), 'layer_size': implementation_context.output.layer_size | default(none), 'selected_layer': implementation_context.output.selected_layer | default(none), 'exit_code': implementation_context.output.exit_code | default(none), 'stderr': implementation_context.output.stderr | default(none)} if implementation_context is defined else none),
             'layer_snapshot': (layer_snapshot.output if layer_snapshot is defined else none),
             'implementor': (implementor.output if implementor is defined else none),
-            'verification_tests': ({'exit_code': verification_tests.output.exit_code | default(none), 'failed_count': verification_tests.output.failed_count | default(none)} if verification_tests is defined else none),
-            'verification_lint': ({'exit_code': verification_lint.output.exit_code | default(none), 'failed_count': verification_lint.output.failed_count | default(none)} if verification_lint is defined else none),
-            'verification_security': ({'exit_code': verification_security.output.exit_code | default(none), 'failed_count': verification_security.output.failed_count | default(none)} if verification_security is defined else none),
+            'verification_tests': ({'exit_code': verification_tests.output.exit_code | default(none), 'failed_count': verification_tests.output.failed_count | default(none), 'failed_test_names': verification_tests.output.failed_test_names | default([]), 'bounded_excerpt': ((verification_tests.output.bounded_excerpt | default(''))[:1500] if verification_tests.output.exit_code else '')} if verification_tests is defined else none),
+            'verification_lint': ({'exit_code': verification_lint.output.exit_code | default(none), 'failed_count': verification_lint.output.failed_count | default(none), 'failed_test_names': verification_lint.output.failed_test_names | default([]), 'bounded_excerpt': ((verification_lint.output.bounded_excerpt | default(''))[:1500] if verification_lint.output.exit_code else '')} if verification_lint is defined else none),
+            'verification_security': ({'exit_code': verification_security.output.exit_code | default(none), 'failed_count': verification_security.output.failed_count | default(none), 'failed_test_names': verification_security.output.failed_test_names | default([]), 'bounded_excerpt': ((verification_security.output.bounded_excerpt | default(''))[:1500] if verification_security.output.exit_code else '')} if verification_security is defined else none),
             'layer_diff': ({'changed_files': layer_diff.output.changed_files | default(none), 'boundary_status': layer_diff.output.boundary_status | default(none), 'boundary_violations': layer_diff.output.boundary_violations | default(none), 'exit_code': layer_diff.output.exit_code | default(none)} if layer_diff is defined else none),
             'layer_reviewer': (layer_reviewer.output if layer_reviewer is defined else none),
             'layer_approval_gate': (layer_approval_gate.output if layer_approval_gate is defined else none),
@@ -444,15 +444,15 @@ agents:
             'cleanup_plan_reviser': (cleanup_plan_reviser.output if cleanup_plan_reviser is defined else none),
             'cleanup_plan_revision_gate': (cleanup_plan_revision_gate.output if cleanup_plan_revision_gate is defined else none),
             'cleanup_plan_validator': (cleanup_plan_validator.output if cleanup_plan_validator is defined else none),
-            'cleanup_baseline_tests': ({'exit_code': cleanup_baseline_tests.output.exit_code | default(none), 'failed_count': cleanup_baseline_tests.output.failed_count | default(none)} if cleanup_baseline_tests is defined else none),
-            'cleanup_baseline_lint': ({'exit_code': cleanup_baseline_lint.output.exit_code | default(none), 'failed_count': cleanup_baseline_lint.output.failed_count | default(none)} if cleanup_baseline_lint is defined else none),
-            'cleanup_baseline_security': ({'exit_code': cleanup_baseline_security.output.exit_code | default(none), 'failed_count': cleanup_baseline_security.output.failed_count | default(none)} if cleanup_baseline_security is defined else none),
+            'cleanup_baseline_tests': ({'exit_code': cleanup_baseline_tests.output.exit_code | default(none), 'failed_count': cleanup_baseline_tests.output.failed_count | default(none), 'failed_test_names': cleanup_baseline_tests.output.failed_test_names | default([]), 'bounded_excerpt': ((cleanup_baseline_tests.output.bounded_excerpt | default(''))[:1500] if cleanup_baseline_tests.output.exit_code else '')} if cleanup_baseline_tests is defined else none),
+            'cleanup_baseline_lint': ({'exit_code': cleanup_baseline_lint.output.exit_code | default(none), 'failed_count': cleanup_baseline_lint.output.failed_count | default(none), 'failed_test_names': cleanup_baseline_lint.output.failed_test_names | default([]), 'bounded_excerpt': ((cleanup_baseline_lint.output.bounded_excerpt | default(''))[:1500] if cleanup_baseline_lint.output.exit_code else '')} if cleanup_baseline_lint is defined else none),
+            'cleanup_baseline_security': ({'exit_code': cleanup_baseline_security.output.exit_code | default(none), 'failed_count': cleanup_baseline_security.output.failed_count | default(none), 'failed_test_names': cleanup_baseline_security.output.failed_test_names | default([]), 'bounded_excerpt': ((cleanup_baseline_security.output.bounded_excerpt | default(''))[:1500] if cleanup_baseline_security.output.exit_code else '')} if cleanup_baseline_security is defined else none),
             'cleanup_implementation_context': ({'todo_path': cleanup_implementation_context.output.todo_path | default(none), 'layer_size': cleanup_implementation_context.output.layer_size | default(none), 'selected_layer': cleanup_implementation_context.output.selected_layer | default(none), 'exit_code': cleanup_implementation_context.output.exit_code | default(none), 'stderr': cleanup_implementation_context.output.stderr | default(none)} if cleanup_implementation_context is defined else none),
             'cleanup_layer_snapshot': (cleanup_layer_snapshot.output if cleanup_layer_snapshot is defined else none),
             'cleanup_implementor': (cleanup_implementor.output if cleanup_implementor is defined else none),
-            'cleanup_verification_tests': ({'exit_code': cleanup_verification_tests.output.exit_code | default(none), 'failed_count': cleanup_verification_tests.output.failed_count | default(none)} if cleanup_verification_tests is defined else none),
-            'cleanup_verification_lint': ({'exit_code': cleanup_verification_lint.output.exit_code | default(none), 'failed_count': cleanup_verification_lint.output.failed_count | default(none)} if cleanup_verification_lint is defined else none),
-            'cleanup_verification_security': ({'exit_code': cleanup_verification_security.output.exit_code | default(none), 'failed_count': cleanup_verification_security.output.failed_count | default(none)} if cleanup_verification_security is defined else none),
+            'cleanup_verification_tests': ({'exit_code': cleanup_verification_tests.output.exit_code | default(none), 'failed_count': cleanup_verification_tests.output.failed_count | default(none), 'failed_test_names': cleanup_verification_tests.output.failed_test_names | default([]), 'bounded_excerpt': ((cleanup_verification_tests.output.bounded_excerpt | default(''))[:1500] if cleanup_verification_tests.output.exit_code else '')} if cleanup_verification_tests is defined else none),
+            'cleanup_verification_lint': ({'exit_code': cleanup_verification_lint.output.exit_code | default(none), 'failed_count': cleanup_verification_lint.output.failed_count | default(none), 'failed_test_names': cleanup_verification_lint.output.failed_test_names | default([]), 'bounded_excerpt': ((cleanup_verification_lint.output.bounded_excerpt | default(''))[:1500] if cleanup_verification_lint.output.exit_code else '')} if cleanup_verification_lint is defined else none),
+            'cleanup_verification_security': ({'exit_code': cleanup_verification_security.output.exit_code | default(none), 'failed_count': cleanup_verification_security.output.failed_count | default(none), 'failed_test_names': cleanup_verification_security.output.failed_test_names | default([]), 'bounded_excerpt': ((cleanup_verification_security.output.bounded_excerpt | default(''))[:1500] if cleanup_verification_security.output.exit_code else '')} if cleanup_verification_security is defined else none),
             'cleanup_result_check': (cleanup_result_check.output if cleanup_result_check is defined else none),
             'cleanup_layer_diff': ({'changed_files': cleanup_layer_diff.output.changed_files | default(none), 'boundary_status': cleanup_layer_diff.output.boundary_status | default(none), 'boundary_violations': cleanup_layer_diff.output.boundary_violations | default(none), 'exit_code': cleanup_layer_diff.output.exit_code | default(none)} if cleanup_layer_diff is defined else none),
             'cleanup_reviewer': (cleanup_reviewer.output if cleanup_reviewer is defined else none),
@@ -1218,6 +1218,10 @@ agents:
       - workflow.input.test_command
       - slice_acceptance_design_gate.output?
       - slice_acceptance_validation_gate.output?
+      - slice_acceptance_prepare.output?
+      - slice_acceptance_verify.output?
+      - slice_acceptance_approve.output?
+      - slice_acceptance_final.output?
       - star_step.output.brief?
       - star_step.output.rulings?
     prompt: !file prompts/slice-acceptance-planner.md
@@ -1286,6 +1290,8 @@ agents:
       - "{{ slice_acceptance_planner.output.artifact_path }}"
     routes:
       - to: slice_acceptance_builder
+        when: "{{ output.proceed and output.build_required }}"
+      - to: slice_acceptance_verify
         when: "{{ output.proceed }}"
       - to: star_step
 

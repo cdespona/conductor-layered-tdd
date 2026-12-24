@@ -521,6 +521,160 @@ class StarStepTests(unittest.TestCase):
             events = [e for e in step.ledger.events if e["type"] == "context_failure_to_gate"]
             self.assertEqual(events[0]["data"]["gate"], "layer_context_failure_gate")
 
+    def acceptance_blocked(self, step_name="slice_acceptance_verify", replan=True):
+        snap = snapshot(requirements__decision=("approve", "requirements"), acceptance__design_decision=("approve", "acceptance-design"))
+        snap["layers"] = {"current": None, "selected": [], "closed": []}
+        phase, sub = CATALOG.position("acceptance-build")
+        snap["cursor"] = {"spoke": "acceptance-build", "phase": phase, "sub": sub, "layer": None}
+        snap["entered"] = {"spoke": "acceptance-build", "brief": ""}
+        step = self.make(snap, ["star_step", "slice_acceptance_prepare", step_name], {
+            step_name: {"proceed": False, "replan": replan, "summary": "expected_failure_marker 'got 404' is not in its output"}})
+        step.set_objective("Cancel orders", "input")
+        return step, step.dispatch()
+
+    def test_the_hub_decides_a_blocked_plan_knowing_its_owner_and_the_reason(self):
+        for name in ("slice_acceptance_prepare", "slice_acceptance_verify"):
+            step, result = self.acceptance_blocked(name)
+            self.assertEqual(result["next"], "hub", name)
+            self.assertEqual(result["hub_input"]["escalation"]["failing_artifact_owner"], "acceptance-design")
+            self.assertIn("got 404", result["hub_input"]["escalation"]["reason"])
+
+    def test_a_block_that_is_not_about_the_plan_names_no_owner(self):
+        step, result = self.acceptance_blocked(replan=False)
+        self.assertEqual(result["next"], "hub")
+        self.assertNotIn("failing_artifact_owner", result["hub_input"]["escalation"])
+
+    def working_on(self, spoke, history=(), outputs=None, layers=("L10",), closed=()):
+        snap = self.layer_snapshot()
+        phase, sub = CATALOG.position(spoke)
+        snap["cursor"] = {"spoke": spoke, "phase": phase, "sub": sub, "layer": "L10"}
+        snap["entered"] = {"spoke": spoke, "brief": ""}
+        snap["layers"] = {"current": "L10", "selected": list(layers), "closed": list(closed)}
+        step = self.make(snap, ["star_step", *history], outputs)
+        step.set_objective("Cancel orders", "input")
+        return step
+
+    def test_going_back_withdraws_the_later_steps_that_applied_a_ruling(self):
+        step = self.working_on("implement")
+        step.snap["rulings"] = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": [],
+                                 "applied_by": ["requirements", "acceptance-design", "layer-map", "layer-todo"]}]
+        step.enter("acceptance-design", proposer="human")
+        self.assertEqual(step.hub_input()["human_rulings"][0]["applied_by"], ["requirements"])
+
+    def test_a_forward_step_keeps_what_applied_a_ruling(self):
+        step = self.working_on("implement")
+        applied = ["requirements", "acceptance-design", "layer-map", "layer-todo"]
+        step.snap["rulings"] = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": [], "applied_by": list(applied)}]
+        step.enter("verify", proposer="router")
+        self.assertEqual(step.hub_input()["human_rulings"][0]["applied_by"], applied)
+
+    def verify_failure(self):
+        return self.working_on("verify", ["verification_tests", "verification_lint", "verification_security", "layer_diff"], {
+            "verification_tests": {"exit_code": 1, "failed_test_names": ["TestGetOrder"],
+                                   "bounded_excerpt": "ok a 0.01s\n--- FAIL: TestGetOrder\n    got 500, want 404"},
+            "verification_lint": {"exit_code": 0}, "verification_security": {"exit_code": 0},
+            "layer_diff": {"boundary_status": "passed"}})
+
+    def test_the_hub_sees_which_test_failed_and_why(self):
+        reason = self.verify_failure().dispatch()["hub_input"]["escalation"]["reason"]
+        self.assertIn("TestGetOrder", reason)
+        self.assertIn("got 500, want 404", reason)
+
+    def test_a_long_check_output_is_bounded(self):
+        step = self.verify_failure()
+        step.outputs["verification_tests"]["bounded_excerpt"] = "x" * 9000
+        self.assertLess(len(step.dispatch()["hub_input"]["escalation"]["reason"]), 2200)
+
+    def test_the_hub_sees_its_earlier_decisions_with_their_result_and_a_repeated_block(self):
+        blocked = {"slice_acceptance_verify": {"proceed": False, "replan": True, "summary": "marker missing (0.01s)"}}
+        step, _ = self.acceptance_blocked()
+        step.outputs.update(blocked)
+        step.outputs["hub"] = {"next": "acceptance-build", "reason": "Try again.", "brief": "Use the new marker.",
+                               "confidence": "high", "alternatives": []}
+        self.assertNotIn("times_seen", step.snap["hub_request"])
+        for seconds in ("0.01", "0.02"):
+            blocked["slice_acceptance_verify"]["summary"] = f"marker missing ({seconds}s)"
+            step.outputs.update(blocked)
+            step.history = ["hub"]
+            self.assertEqual(step.dispatch()["next"], "slice_acceptance_prepare")
+            step.history = ["star_step", "slice_acceptance_prepare", "slice_acceptance_verify"]
+            seen = step.dispatch()["hub_input"]
+        self.assertEqual(seen["escalation"]["times_seen"], 2)
+        self.assertEqual(len(seen["hub_decisions"]), 2)
+        last = seen["hub_decisions"][-1]
+        self.assertEqual((last["after"], last["entered"], last["by"]), ("acceptance-build", "acceptance-build", "hub"))
+        self.assertIn("marker missing", last["problem"])
+        self.assertIn("blocked: marker missing (0.02s)", last["result"])
+
+    def test_recent_events_do_not_spend_their_places_on_facts(self):
+        step = self.working_on("verify")
+        for number in range(20):
+            step.set_fact("layer.noise", number, "verify")
+        self.assertNotIn("fact", [e["type"] for e in step.hub_input()["recent_events"]])
+        self.assertIn("objective_set", [e["type"] for e in step.hub_input()["recent_events"]])
+
+    def test_the_hub_sees_finished_and_reopened_layers_and_what_going_back_undoes(self):
+        step = self.working_on("layer-review", layers=("L10", "L30"), closed=("L10",))
+        step.snap["facts"].update(snapshot(requirements__decision=("approve", "requirements"))["facts"])
+        seen = step.hub_input()
+        self.assertEqual(seen["layers"], {"current": "L10", "selected": ["L10", "L30"], "closed": ["L10"], "reopened": []})
+        self.assertEqual(seen["going_back"]["acceptance-design"]["reopens_layers"], ["L10"])
+        self.assertGreater(seen["going_back"]["acceptance-design"]["stale_facts"], 0)
+        self.assertNotIn("reopens_layers", seen["going_back"]["layer-todo"])
+        self.assertLessEqual(set(seen["going_back"]), set(seen["legal_now"]))
+        step.enter("acceptance-design", proposer="human")
+        self.assertEqual(step.hub_input()["layers"], {"current": None, "selected": [], "closed": [], "reopened": ["L10"]})
+
+    def test_a_layer_closed_again_is_no_longer_reopened(self):
+        step = self.working_on("layer-review", ["layer_reviewer", "layer_approval_gate"],
+                               {"layer_reviewer": {"outcome": "done"}, "layer_approval_gate": {"selected": "approve_final_review"}})
+        step.snap["reopened_layers"] = ["L10", "L30"]
+        step.set_fact("layer.verify_green", True, "verify")
+        step.set_fact("layer.verify_tree", step.environment.tree_hash() or "tree", "verify")
+        step.environment.tree_hash = lambda: "tree"
+        step.set_fact("layer.verify_tree", "tree", "verify")
+        step.dispatch()
+        self.assertEqual(step.snap["layers"]["closed"], ["L10"])
+        self.assertEqual(step.hub_input()["layers"]["reopened"], ["L30"])
+
+    def test_free_text_outside_a_contradiction_is_kept_for_the_hub_but_is_not_a_ruling(self):
+        step = self.working_on("verify")
+        step.record_ruling("Keep the response of GET unchanged.")
+        step.record_ruling("Keep the response of GET unchanged.")
+        self.assertEqual(step.snap["rulings"], [])  # A ruling would allow a contract re-approval.
+        self.assertEqual(step.rulings_text(), "")
+        self.assertEqual([n["text"] for n in step.hub_input()["human_notes"]], ["Keep the response of GET unchanged."])
+
+    def test_the_objective_is_marked_as_corrected_by_the_rulings(self):
+        step = self.working_on("verify")
+        self.assertNotIn("objective_corrected_by", step.hub_input())
+        step.record_ruling("Only a note.")
+        self.assertNotIn("objective_corrected_by", step.hub_input())
+        step.snap["rulings"] = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": []}]
+        seen = step.hub_input()
+        self.assertEqual(seen["objective"], "Cancel orders")  # The original text is kept.
+        self.assertEqual(seen["objective_corrected_by"], {"R1": self.RULING})
+        self.assertEqual(list(seen)[:2], ["objective", "objective_corrected_by"])
+
+    def test_repeating_a_ruling_does_not_add_a_note(self):
+        step = self.working_on("verify")
+        step.snap["rulings"] = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": []}]
+        step.record_ruling(self.RULING)
+        self.assertEqual(step.hub_input()["human_notes"], [])
+
+    def test_the_hub_is_told_which_spokes_already_applied_a_ruling(self):
+        snap = snapshot(requirements__decision=("approve", "requirements"))
+        snap["rulings"] = [{"id": "R1", "text": self.RULING, "files": [], "incoherences": []}]
+        phase, sub = CATALOG.position("requirements")
+        snap["cursor"] = {"spoke": "requirements", "phase": phase, "sub": sub, "layer": None}
+        snap["entered"] = {"spoke": "requirements", "brief": ""}
+        step = self.make(snap, ["star_step", "requirements_reviser", "requirements_revision_gate"], {
+            "requirements_reviser": {"artifact_path": str(Path(tempfile.mkdtemp()) / "00-requirements.md"), "outcome": "done", "reason": ""},
+            "requirements_revision_gate": {"selected": "approve"}})
+        step.set_objective("Cancel orders", "input")
+        step.dispatch()
+        self.assertEqual(step.hub_input()["human_rulings"][0]["applied_by"], ["requirements"])
+
     def select(self, layer, closed=()):
         """Select a layer when the re-approved plan has a known failure that L30 must fix."""
         directory = tempfile.TemporaryDirectory()

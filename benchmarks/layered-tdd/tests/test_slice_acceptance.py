@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,6 +89,44 @@ class SliceAcceptanceTests(unittest.TestCase):
         self.assertFalse(acceptance.execute("final", self.state_path)["proceed"])
         Path("product.py").write_text("print('cancelled')\n")
         self.assertTrue(acceptance.execute("final", self.state_path)["proceed"])
+
+    def final_with_failures_on(self, *failing):
+        """Run final with a product that gives a wrong answer on these runs of the test."""
+        self.approve()
+        with tempfile.TemporaryDirectory() as outside:
+            runs = Path(outside) / "runs"
+            Path("product.py").write_text(
+                "from pathlib import Path\n"
+                f"runs = Path({str(runs)!r})\n"
+                "n = int(runs.read_text()) + 1 if runs.exists() else 1\n"
+                "runs.write_text(str(n))\n"
+                f"print('glitch' if n in {failing!r} else 'cancelled')\n")
+            result = acceptance.execute("final", self.state_path)
+            return result, int(runs.read_text())
+
+    def test_a_final_failure_that_repeats_is_reported_as_constant(self):
+        result, runs = self.final_with_failures_on(1, 2, 3)
+        self.assertFalse(result["proceed"])
+        self.assertEqual(runs, 3)
+        self.assertIn("Repeated on the same code: failed 2 of 2", result["summary"])
+        self.assertNotIn("unstable", result["summary"])
+
+    def test_an_unstable_final_failure_stays_blocked_and_says_so(self):
+        for failing, passed in (((1,), 2), ((1, 2), 1)):
+            with self.subTest(failing=failing):
+                result, runs = self.final_with_failures_on(*failing)
+                self.assertFalse(result["proceed"])
+                self.assertEqual(runs, 3)
+                self.assertIn(f"passed {passed} of 2, so its result is unstable", result["summary"])
+                self.assertIn("glitch", result["summary"])  # The original failure is still shown.
+                Path("product.py").write_text("print('pending')\n")
+                for name in ("at.py", "order.json"):
+                    Path(name).unlink()
+
+    def test_a_green_final_runs_each_test_once(self):
+        result, runs = self.final_with_failures_on()
+        self.assertTrue(result["proceed"])
+        self.assertEqual(runs, 1)
 
     def test_human_validation_cannot_precede_support_verification(self):
         self.prepare()
@@ -321,17 +362,59 @@ class SliceAcceptanceTests(unittest.TestCase):
             acceptance.execute("verify", self.state_path)
 
 
+class ReplanTests(unittest.TestCase):
+    def test_only_a_refusal_about_the_plan_asks_for_a_new_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for action, error, expected in (("prepare", ValueError("missing field"), True),
+                                            ("verify", ValueError("support boundary violations: product.py"), False),
+                                            ("approve", ValueError("acceptance changed"), False)):
+                output = io.StringIO()
+                with (patch.object(acceptance, "prepare", side_effect=error), patch.object(acceptance, "execute", side_effect=error),
+                      patch.object(sys, "argv", ["x", action, directory]), contextlib.redirect_stdout(output)):
+                    acceptance.main()
+                self.assertIs(json.loads(output.getvalue())["replan"], expected, action)
+
+
+class ResultLineTests(unittest.TestCase):
+    """2026-12-24 star run: correct code was refused because a test took 0.01s instead of 0.00s."""
+
+    TEST = {"id": "TestA", "red_result_line": "--- FAIL: TestA (0.00s)", "green_result_line": "--- PASS: TestA (0.00s)",
+            "expected_red_exit": 1, "expected_failure_marker": "want 409"}
+
+    def matches(self, line, color="green", code=0):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "log"
+            log.write_text(f"want 409\n{line}\n")
+            return acceptance.matches({"exit_code": code, "evidence_path": str(log)}, self.TEST, color)
+
+    def test_the_duration_of_a_test_is_not_part_of_the_evidence(self):
+        for line in ("--- PASS: TestA (0.00s)", "--- PASS: TestA (0.01s)", "--- PASS: TestA (12.3s)"):
+            self.assertTrue(self.matches(line), line)
+        self.assertTrue(self.matches("--- FAIL: TestA (1.02s)", "red", 1))
+
+    def test_everything_else_in_the_line_still_counts(self):
+        for line in ("--- FAIL: TestA (0.00s)", "--- PASS: TestAB (0.00s)", "--- PASS: TestA", "    --- PASS: TestA (0.00s)", "PASS"):
+            self.assertFalse(self.matches(line), line)
+
+    def test_lines_that_differ_only_in_duration_do_not_distinguish_red_from_green(self):
+        test = {**self.TEST, "scenario": "s", "file": "a_test.go", "command": "go test", "red_result_line": "TestA (0.01s)",
+                "green_result_line": "TestA (0.00s)"}
+        with self.assertRaisesRegex(ValueError, "distinguish red from green"):
+            acceptance.validate_tests({"protected_files": ["a_test.go"], "regression_command": "x"}, [test], "acceptance test")
+
+
 class SliceAcceptanceRoutingTests(unittest.TestCase):
     @staticmethod
-    def blocks():
-        content = WORKFLOW.read_text()
+    def blocks(workflow=WORKFLOW):
+        content = workflow.read_text()
         return {part.splitlines()[0]: part for part in content.split("  - name: ")[1:]}
 
     def test_planner_revision_sees_the_failure_that_blocked_acceptance(self):
-        planner = self.blocks()["slice_acceptance_planner"]
+        planners = [self.blocks(flow)["slice_acceptance_planner"] for flow in (WORKFLOW, WORKFLOW.with_name("layered-star.yaml"))]
         prompt = (WORKFLOW.parent / "prompts" / "slice-acceptance-planner.md").read_text()
         for step in ("slice_acceptance_prepare", "slice_acceptance_verify", "slice_acceptance_approve", "slice_acceptance_final"):
-            self.assertIn(f"- {step}.output?", planner)
+            for planner in planners:
+                self.assertIn(f"- {step}.output?", planner)
             self.assertIn(step, prompt.split("Latest acceptance failure")[0].rsplit("{% endfor %}", 1)[-1])
         self.assertIn("Latest acceptance failure: {{ step.output.summary }}", prompt)
 
